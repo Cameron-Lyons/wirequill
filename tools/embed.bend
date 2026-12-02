@@ -12,23 +12,31 @@ def wrote(pair: File & Result<&1, &1, U32 & String, Unit>) -> IO(File):
 def write(f: File, text: String) -> IO(File):
   IO.bind(File & Result<&1, &1, U32 & String, Unit>, File, File.write(f, text), wrote)
 
-def literal(reversed: String) -> String:
-  "    " ++ String.quote(String.reverse(reversed))
+def push(s: String, acc: String) -> String:
+  String.reverse.go(s, acc)
 
-def literals(text: String, remaining: Nat, reversed: String, f: File) -> IO(File):
-  match text remaining:
-    case SNil{} _: write(f, literal(reversed) ++ "\n  ])\n\n")
-    case SCon{c, tail} 0n:
+def push_literal(reversed: String, acc: String) -> String:
+  push(String.quote(String.reverse(reversed)), push("    ", acc))
+
+# Batch 16 string-literal lines per write to avoid hundreds of tiny syscalls.
+def literals(text: String, remaining: Nat, reversed: String, lines: Nat, buf: String, f: File) -> IO(File):
+  match text remaining lines:
+    case SNil{} _ _:
+      write(f, String.reverse(push("\n  ])\n\n", push_literal(reversed, buf))))
+    case SCon{c, tail} 0n 0n:
       do IO<File>:
-        next : File <- write(f, literal(reversed) ++ ",\n")
-        literals(tail, 127n, SCon{c, SNil{}}, next)
-    case SCon{c, tail} 1n+p: literals(tail, p, SCon{c, reversed}, f)
+        next : File <- write(f, String.reverse(push(",\n", push_literal(reversed, buf))))
+        literals(tail, 127n, SCon{c, SNil{}}, 15n, "", next)
+    case SCon{c, tail} 0n 1n+l:
+      literals(tail, 127n, SCon{c, SNil{}}, l, push(",\n", push_literal(reversed, buf)), f)
+    case SCon{c, tail} 1n+p l:
+      literals(tail, p, SCon{c, reversed}, l, buf, f)
 
 def module(f: File, +name: String) -> IO(File):
   do IO<File>:
     src : String <- Host.read_text(name ++ ".bend")
     next : File <- write(f, "def " ++ name ++ "() -> String:\n  String.concat([\n")
-    literals(src, 128n, "", next)
+    literals(src, 128n, "", 15n, "", next)
 
 def embed(path: String) -> IO(Unit):
   do IO<Unit>:

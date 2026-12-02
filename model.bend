@@ -19,16 +19,27 @@ type Method is Data:
 type Service is Data:
   Service{name: String, methods: List<&2, Method>}
 
-def ident_char(code: U32, tail: String) -> String:
+def push_list_go(xs: List<&2, String>, acc: String) -> String:
+  match xs:
+    case Nil{}: String.reverse(acc)
+    case Con{s, t}: push_list_go(t, String.reverse.go(s, acc))
+
+def cat(xs: List<&2, String>) -> String:
+  push_list_go(xs, "")
+
+def ident_char(code: U32, acc: String) -> String:
   match code:
-    case 95: "_0" ++ tail
-    case 46: "_" ++ tail
-    case n: SCon{Chr{n}, tail}
+    case 95: SCon{'0', SCon{'_', acc}}
+    case 46: SCon{'_', acc}
+    case n: SCon{Chr{n}, acc}
+
+def ident_go(s: String, acc: String) -> String:
+  match s:
+    case SNil{}: String.reverse(acc)
+    case SCon{Chr{code}, t}: ident_go(t, ident_char(code, acc))
 
 def ident(s: String) -> String:
-  match s:
-    case SNil{}: ""
-    case SCon{c, t}: ident_char(Char.to_u32(c), ident(t))
+  ident_go(s, "")
 
 def name(absolute: String) -> String:
-  "PB_" ++ ident(String.drop(absolute, 1n))
+  "PB_" ++ ident_go(String.drop(absolute, 1n), "")

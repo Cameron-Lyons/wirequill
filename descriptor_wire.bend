@@ -10,6 +10,12 @@ def Doc() -> Data:
 def Checked(-A: Data) -> Data:
   Result<&2, &2, String, A>
 
+def Checked.pure(-A: Data, x: A) -> Checked(A):
+  Done{x}
+
+def Checked.bind(-A: Data, -B: Data, r: Checked(A), f: A -> Checked(B)) -> Checked(B):
+  Result.bind(&2, &2, String, A, B, r, f)
+
 # Keep large ignored fields in the codec's byte-buffer representation. Only
 # retained descriptor payloads are expanded into Bend lists.
 def selected(wanted: Bool, number: U32, value: P.Value, rest: Doc) -> Doc:
@@ -97,7 +103,7 @@ def maybe_number_at(v: Maybe<&2, R.Value>) -> Checked(Maybe<&2, U32>):
   match v:
     case None{}: Done{None{}}
     case Some{x}:
-      do Result<&2, &2, String, Maybe<&2, U32>>:
+      do Checked<Maybe<&2, U32>>:
         i : U32 <- uint(x)
         return Some{i}
 
@@ -109,40 +115,50 @@ def sub_at(v: Maybe<&2, R.Value>) -> Checked(Doc):
 def sub(doc: Doc, tag: U32) -> Checked(Doc):
   sub_at(R.child(tag, doc))
 
-def many_go(~C: Data, ~A: Data, ~parse: C -> R.Value -> Checked(A), xs: List<&2, R.Value>, +context: C, rev: List<&2, A>) -> Checked(List<&2, A>):
-  match xs:
-    case Nil{}: Done{List.reverse(&2, A, rev)}
-    case Con{v, rest}:
-      do Result<&2, &2, String, List<&2, A>>:
-        x : A <- parse(context, v)
-        many_go(~C, ~A, ~parse, rest, context, Con{x, rev})
+def many_step(-A: Data, item: Checked(A), rev: List<&2, A>) -> Checked(List<&2, A>):
+  match item:
+    case Fail{msg}: Fail{msg}
+    case Done{x}: Done{Con{x, rev}}
+
+def many_go(~C: Data, ~A: Data, ~parse: C -> R.Value -> Checked(A), xs: List<&2, R.Value>, +context: C, state: Checked(List<&2, A>)) -> Checked(List<&2, A>):
+  match xs state:
+    case _ Fail{msg}: Fail{msg}
+    case Nil{} Done{rev}: Done{List.reverse(&2, A, rev)}
+    case Con{v, rest} Done{rev}:
+      many_go(~C, ~A, ~parse, rest, context, many_step(A, parse(context, v), rev))
 
 def many(~C: Data, ~A: Data, ~parse: C -> R.Value -> Checked(A), xs: List<&2, R.Value>, context: C) -> Checked(List<&2, A>):
-  many_go(~C, ~A, ~parse, xs, context, Nil{})
+  many_go(~C, ~A, ~parse, xs, context, Done{Nil{}})
 
 def require(ok: Bool, err: String) -> Checked(Unit):
   match ok:
     case False{}: Fail{err}
     case True{}: Done{Unit{}}
 
-def is_id_tail(s: String) -> Bool:
-  match s:
-    case SNil{}: True{}
-    case SCon{+c, t}: (Char.is_alpha(c) || Char.is_digit(c) || Char.is_eq(c, '_')) && is_id_tail(t)
+def is_id_code(+c: U32) -> Bool:
+  (U32.is_ge(c, 97) && U32.is_le(c, 122))
+    || (U32.is_ge(c, 65) && U32.is_le(c, 90))
+    || (U32.is_ge(c, 48) && U32.is_le(c, 57))
+    || U32.is_eq(c, 95)
+
+def is_id_lead(+c: U32) -> Bool:
+  (U32.is_ge(c, 97) && U32.is_le(c, 122))
+    || (U32.is_ge(c, 65) && U32.is_le(c, 90))
+    || U32.is_eq(c, 95)
+
+def is_id_tail(s: String, ok: Bool) -> Bool:
+  match s ok:
+    case _ False{}: False{}
+    case SNil{} True{}: True{}
+    case SCon{Chr{c}, t} True{}: is_id_tail(t, is_id_code(c))
 
 def is_id(s: String) -> Bool:
   match s:
     case SNil{}: False{}
-    case SCon{+c, t}: (Char.is_alpha(c) || Char.is_eq(c, '_')) && is_id_tail(t)
+    case SCon{Chr{c}, t}: is_id_tail(t, is_id_lead(c))
 
 def name(doc: Doc) -> Checked(String):
-  do Result<&2, &2, String, String>:
+  do Checked<String>:
     +s : String <- text(doc, 1)
     ok : Unit <- require(is_id(s), "Missing or invalid descriptor identifier")
     return s
-
-def Checked.pure(-A: Data, x: A) -> Checked(A):
-  Done{x}
-
-def Checked.bind(-A: Data, -B: Data, r: Checked(A), f: A -> Checked(B)) -> Checked(B):
-  Result.bind(&2, &2, String, A, B, r, f)
