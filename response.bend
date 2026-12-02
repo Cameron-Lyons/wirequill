@@ -33,32 +33,43 @@ def utf8(f: File, text: String) -> IO(File):
     r : File & Result<&1, &1, U32 & String, Unit> <- File.write(f, text)
     wrote(r)
 
-def ascii(s: String) -> List<&2, U32>:
+def ascii_len(s: String, acc: List<&2, U32>, n: U32) -> List<&2, U32> & U32:
   match s:
-    case SNil{}: Nil{}
-    case SCon{Chr{n}, rest}: Con{n, ascii(rest)}
+    case SNil{}: (List.reverse(&2, U32, acc), n)
+    case SCon{Chr{c}, rest}: ascii_len(rest, Con{c, acc}, U32.add(n, 1))
+
+def list_len_u32(xs: List<&2, U32>, acc: U32) -> U32:
+  match xs:
+    case Nil{}: acc
+    case Con{_, t}: list_len_u32(t, U32.add(acc, 1))
+
+def name_header_pair(pair: List<&2, U32> & U32) -> List<&2, U32>:
+  (bytes, length) = pair
+  List.append(&2, U32, length_prefix(10, length), bytes)
 
 # Generated filenames are ASCII. An omitted name appends this record to the
 # preceding file in the protoc response.
 def name_header(name: String) -> List<&2, U32>:
   match name:
     case "": Nil{}
-    case s:
-      +bytes = ascii(s)
-      length = U32.from_nat(List.length(&2, U32, bytes))
-      List.append(&2, U32, length_prefix(10, length), bytes)
+    case s: name_header_pair(ascii_len(s, Nil{}, 0))
 
 def chunk(f: File, name: String, content: String, +size: U32) -> IO(File):
   +header = List.append(&2, U32, name_header(name), length_prefix(122, size))
-  record_size = U32.add(U32.from_nat(List.length(&2, U32, header)), size)
+  record_size = U32.add(list_len_u32(header, 0), size)
   do IO<File>:
     next : File <- binary(f, List.append(&2, U32, length_prefix(122, record_size), header))
     utf8(next, content)
 
+def concat_rev(reversed: List<&2, String>, acc: String) -> String:
+  match reversed:
+    case Nil{}: String.reverse(acc)
+    case Con{s, t}: concat_rev(t, String.reverse.go(s, acc))
+
 def joined(reversed: List<&2, String>) -> String:
   match reversed:
     case [text]: text
-    case parts: String.concat(List.reverse(&2, String, parts))
+    case parts: concat_rev(List.reverse(&2, String, parts), "")
 
 def flush(f: File, name: String, parts: List<&2, String>, size: U32) -> IO(File):
   match name parts:

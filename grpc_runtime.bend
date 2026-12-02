@@ -14,15 +14,22 @@ def response(-A: Data, parsed: Maybe<&2, A>) -> Result<&2, &2, G.GStatus, A>:
     case Some{value}: Done{value}
     case None{}: Fail{G.GStatus{G.Grpc.internal(), "invalid protobuf response"}}
 
+def responses_step(-A: Data, item: Result<&2, &2, G.GStatus, A>, acc: List<&2, A>) -> Result<&2, &2, G.GStatus, List<&2, A>>:
+  match item:
+    case Fail{st}: Fail{st}
+    case Done{v}: Done{Con{v, acc}}
+
+def responses_go(~A: Data, ~decode: List<&2, U32> -> Maybe<&2, A>, messages: List<&2, List<&2, U32>>,
+  state: Result<&2, &2, G.GStatus, List<&2, A>>) -> Result<&2, &2, G.GStatus, List<&2, A>>:
+  match messages state:
+    case _ Fail{st}: Fail{st}
+    case Nil{} Done{acc}: Done{List.reverse(&2, A, acc)}
+    case Con{msg, rest} Done{acc}:
+      responses_go(~A, ~decode, rest, responses_step(A, response(A, decode(msg)), acc))
+
 def responses(~A: Data, ~decode: List<&2, U32> -> Maybe<&2, A>, messages: List<&2, List<&2, U32>>) ->
   Result<&2, &2, G.GStatus, List<&2, A>>:
-  match messages:
-    case Nil{}: Done{Nil{}}
-    case Con{msg, rest}:
-      do Result<&2, &2, G.GStatus, List<&2, A>>:
-        value : A <- response(A, decode(msg))
-        tail : List<&2, A> <- responses(~A, ~decode, rest)
-        return Con{value, tail}
+  responses_go(~A, ~decode, messages, Done{Nil{}})
 
 def client_unary(~A: Data, ~decode: List<&2, U32> -> Maybe<&2, A>, conn: Chan(H2.H2Msg),
   path: String, request: Maybe<&2, List<&2, U32>>, ms: U32) -> IO(Result<&2, &2, G.GStatus, A>):
@@ -113,12 +120,20 @@ type Cut is Data:
   Found{message: List<&2, U32>, rest: List<&2, U32>}
   BadFrame{status: G.GStatus}
 
+def cut_end(step: G.GStep) -> Cut:
+  match step:
+    case G.GStep{_, Some{message}}: Found{message, Nil{}}
+    case G.GStep{G.GBad{st}, _}: BadFrame{st}
+    case G.GStep{rd, None{}}: Need{rd}
+
 def cut(bs: List<&2, U32>, step: G.GStep) -> Cut:
-  match bs step:
-    case rest G.GStep{_, Some{message}}: Found{message, rest}
-    case _ G.GStep{G.GBad{st}, _}: BadFrame{st}
-    case Nil{} G.GStep{rd, None{}}: Need{rd}
-    case Con{b, t} G.GStep{rd, None{}}: cut(t, G.Grpc.rd_step(rd, b))
+  match bs:
+    case Nil{}: cut_end(step)
+    case Con{b, t}:
+      match step:
+        case G.GStep{_, Some{message}}: Found{message, Con{b, t}}
+        case G.GStep{G.GBad{st}, _}: BadFrame{st}
+        case G.GStep{rd, None{}}: cut(t, G.Grpc.rd_step(rd, b))
 
 def ready(source: Source) -> Cursor:
   Cursor{source, Need{G.GHead{0, Nil{}}}}
@@ -138,28 +153,42 @@ def after_headers(+events: Chan(H2.SEv), response_side: Bool, headers: List<&2, 
     case True{} True{}: Closed{G.Grpc.status_of(headers)}
     case True{} False{}: Source{events, True{}}
 
-def http_response(headers: List<&2, Http.Header>, +events: Chan(H2.SEv), response_side: Bool, ended: Bool,
-  code: Maybe<&2, String>) -> Source:
-  match response_side code:
-    case True{} Some{"200"}: after_headers(events, True{}, headers, ended)
-    case True{} Some{status}: Closed{Rpc.Grpc.http_status(status)}
-    case side _: after_headers(events, side, headers, ended)
+def http_status_code(ok_200: Bool, status: String, events: Chan(H2.SEv), headers: List<&2, Http.Header>, ended: Bool) -> Source:
+  match ok_200:
+    case True{}: after_headers(events, True{}, headers, ended)
+    case False{}: Closed{Rpc.Grpc.http_status(status)}
+
+def http_response_code(code: Maybe<&2, String>, events: Chan(H2.SEv), headers: List<&2, Http.Header>, ended: Bool) -> Source:
+  match code:
+    case None{}: after_headers(events, True{}, headers, ended)
+    case Some{+status}: http_status_code(String.eq(status, "200"), status, events, headers, ended)
+
+def http_response(headers: List<&2, Http.Header>, +events: Chan(H2.SEv), response_side: Bool, ended: Bool) -> Source:
+  match response_side:
+    case False{}: after_headers(events, False{}, headers, ended)
+    case True{}:
+      +hs = headers
+      http_response_code(G.Grpc.hdr(hs, ":status"), events, hs, ended)
 
 def feed(+events: Chan(H2.SEv), +side: Bool, rd: G.GRd, event: Maybe<&1, H2.SEv>) -> Cursor:
   match event:
     case Some{H2.SGot{Wire.EvData{_, bytes, fin}}}: Cursor{after_data(events, side, fin), cut(bytes, G.GStep{rd, None{}})}
-    case Some{H2.SGot{Wire.EvHeaders{_, +hs, fin}}}:
-      Cursor{http_response(hs, events, side, fin, G.Grpc.hdr(hs, ":status")), Need{rd}}
+    case Some{H2.SGot{Wire.EvHeaders{_, hs, fin}}}:
+      Cursor{http_response(hs, events, side, fin), Need{rd}}
     case Some{H2.SGot{Wire.EvRst{_, code}}}: Cursor{Closed{G.GStatus{14, "stream reset: " ++ U32.show(code)}}, Need{rd}}
     case Some{H2.SGone{why}}: Cursor{Closed{G.GStatus{14, why}}, Need{rd}}
     case None{}: Cursor{Closed{G.GStatus{14, "connection closed"}}, Need{rd}}
     case _: Cursor{Source{events, side}, Need{rd}}
 
+def finish_read_ok(-A: Data, rd: G.GRd) -> Read<A>:
+  match rd:
+    case G.GHead{0, _}: End{}
+    case _: Refused{G.GStatus{13, "stream ended inside a message"}}
+
 def finish_read(-A: Data, st: G.GStatus, rd: G.GRd) -> Read<A>:
-  match st rd:
-    case G.GStatus{0, _} G.GHead{0, _}: End{}
-    case G.GStatus{0, _} _: Refused{G.GStatus{13, "stream ended inside a message"}}
-    case status _: Refused{status}
+  match st:
+    case G.GStatus{0, _}: finish_read_ok(A, rd)
+    case status: Refused{status}
 
 def item(-A: Data, x: Maybe<&2, A>, next: Unit -> IO(Read<A>), bad: G.GStatus) -> Read<A>:
   match x:

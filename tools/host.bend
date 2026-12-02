@@ -1,10 +1,15 @@
 # File and subprocess operations shared by the build and test entry points.
 import Base
 
+def non_empty(value: String, fallback: String) -> String:
+  match value:
+    case SNil{}: fallback
+    case s: s
+
 def tool(env: String, fallback: String) -> IO(String):
   do IO<String>:
     r : Result<&1, &1, U32 & String, String> <- IO.get_env(env)
-    return Result.default(&1, &1, U32 & String, String, r, fallback)
+    return non_empty(Result.default(&1, &1, U32 & String, String, r, ""), fallback)
 
 def run(program: String, args: List<String>, input: String, timeout_ms: U32) -> IO(U32 & (String & String)):
   IO.try(U32 & (String & String), Process.run(program, args, input, 4194304, timeout_ms))
@@ -28,10 +33,15 @@ def finish_read(got: File & Result<&1, &1, U32 & String, String>) -> IO(String):
 
 def read_sized(pair: File & Result<&1, &1, U32 & String, U32>) -> IO(String):
   (f, size) = pair
-  do IO<String>:
-    n : U32 <- IO.pass(U32, size)
-    got : File & Result<&1, &1, U32 & String, String> <- File.read(f, n)
-    finish_read(got)
+  match size:
+    case Fail{err}:
+      do IO<String>:
+        File.close(f)
+        IO.pass(String, Fail{err})
+    case Done{n}:
+      do IO<String>:
+        got : File & Result<&1, &1, U32 & String, String> <- File.read(f, n)
+        finish_read(got)
 
 def read_text(path: String) -> IO(String):
   do IO<String>:
