@@ -1,5 +1,3 @@
-# Accessors for the descriptor and compiler plugin protocol. Field numbers are
-# defined in google/protobuf/descriptor.proto and compiler/plugin.proto.
 import Base
 import ./runtime.bend as R
 import bend-kit-protobuf@0.2.2.0/protobuf.bend as P
@@ -16,8 +14,6 @@ def Checked.pure(-A: Data, x: A) -> Checked(A):
 def Checked.bind(-A: Data, -B: Data, r: Checked(A), f: A -> Checked(B)) -> Checked(B):
   Result.bind(&2, &2, String, A, B, r, f)
 
-# Keep large ignored fields in the codec's byte-buffer representation. Only
-# retained descriptor payloads are expanded into Bend lists.
 def selected(wanted: Bool, number: U32, value: P.Value, rest: Doc) -> Doc:
   match wanted:
     case True{}: Con{R.Field{number, R.from_wire(value)}, rest}
@@ -44,8 +40,6 @@ def object(v: R.Value) -> Checked(Doc):
     case R.Blob{bytes}: parsed(R.parse(bytes))
     case _: Fail{"Expected a length-delimited descriptor"}
 
-# FileDescriptorProto metadata such as SourceCodeInfo can be larger than the
-# declarations. Keep the tags used to build the schema.
 def file_tag(n: U32) -> Bool:
   match n:
     case 1: True{}

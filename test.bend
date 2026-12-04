@@ -1,4 +1,3 @@
-# Run from the project root with: bend test.bend
 import Base
 import ./tools/host.bend as Host
 
@@ -12,8 +11,6 @@ def temporary_dir(r: U32 & (String & String)) -> IO(String):
     case (0, (out, _)): IO.pure(String, String.trim_end(out))
     case (code, (_, err)): IO.die(String, code, err)
 
-# A child runs the tests so cleanup also happens after a failed assertion,
-# compiler error, or timeout. mktemp creates a fresh private directory.
 def main() -> IO(Unit):
   do IO<Unit>:
     +bend : String <- Host.tool("BEND", "bend")

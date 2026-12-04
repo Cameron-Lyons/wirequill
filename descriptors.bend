@@ -208,9 +208,6 @@ def non_proto3_body(requested: Bool, +syntax: String, path: String) -> W.Checked
     case True{}: Fail{"Only proto3 schemas are supported as roots: " ++ path}
     case False{}: known_non_proto3(String.is_empty(syntax) || String.eq(syntax, "proto2") || String.eq(syntax, "editions"), path)
 
-# Files used to declare custom options often import descriptor.proto. Their
-# proto2 or Editions message semantics only matter if a generated type uses
-# them. Reference validation below checks that distinction after pooling files.
 def file_body_checked(is_proto3: Bool, syntax: String, requested: Bool, +doc: W.Doc, +path: String) -> W.Checked(Schema):
   match is_proto3:
     case True{}:

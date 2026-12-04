@@ -1,5 +1,3 @@
-# The plugin stream includes binary descriptors and, on recent protoc, a
-# second copy of requested descriptors carrying source-retention options.
 import Base
 import bend-kit-bytes@0.3.3.1/bytes.bend as B
 import bend-kit-protobuf@0.2.2.0/protobuf.bend as P
@@ -18,8 +16,6 @@ def parsed(r: Maybe<&2, W.Doc>) -> IO(W.Doc):
     case None{}: IO.die(W.Doc, 1, "Malformed CodeGeneratorRequest")
     case Some{fields}: IO.pure(W.Doc, fields)
 
-# Every non-final read fills 65,536 bytes (16,384 words), so every chunk begins
-# on a word boundary. Blit words once into a single destination array in O(N).
 def blit_words(outer: Nat, inner: Nat, last: Bool, left: U32, read: Array<U32> & U32, dst: Array<U32>, +s: U32, +d: U32) -> Array<U32>:
   match outer inner:
     case 0n 0n: dst
@@ -81,8 +77,6 @@ def append_block(f: File, chunks_rev: List<&1, B.Bytes>, total: U32, bytes: B.By
     case B.Bytes{0, _}: finish(f, chunks_rev, total)
     case B.Bytes{+len, data}: finish(f, Con{B.Bytes{len, data}, chunks_rev}, U32.add(total, len))
 
-# File.read_bytes fills each block or reaches EOF. Pack blocks immediately
-# so the byte list from one read can be freed before starting the next.
 def read_blocks(blocks: Nat, f: File, chunks_rev: List<&1, B.Bytes>, total: U32) -> IO(W.Doc):
   match blocks:
     case 0n: block(f, 1, next => extra => at_limit(next, chunks_rev, total, extra))

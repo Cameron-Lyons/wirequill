@@ -39,8 +39,6 @@ def generated_test(+bend: String, src: String, +generated: String, +executable: 
     result : U32 & (String & String) <- Host.run(executable, args, "", 20000)
     Host.checked(executable, result)
 
-# Exercise the normal plugin discovery path. Verify the local alias is in place
-# so another plugin on the developer's PATH cannot satisfy this test.
 def generate(protoc: String, +alias: String, fixtures: String, dest: String, files: List<String>) -> IO(Unit):
   do IO<Unit>:
     path : String <- IO.try(String, IO.get_env("PATH"))

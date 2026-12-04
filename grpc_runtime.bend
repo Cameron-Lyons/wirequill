@@ -5,7 +5,6 @@ import 0xc8d18670ba37041507e7f53cc7972ec6/src/h2io.bend as H2
 import 0xc8d18670ba37041507e7f53cc7972ec6/src/h2.bend as Wire
 import 0xc8d18670ba37041507e7f53cc7972ec6/src/http.bend as Http
 
-# Request metadata and the timeout (milliseconds, zero means no deadline).
 type Context is Data:
   Context{metadata: List<&2, Http.Header>, timeout_ms: U32}
 
@@ -47,8 +46,7 @@ def client_stream(~A: Data, ~decode: List<&2, U32> -> Maybe<&2, A>, conn: Chan(H
     case Some{bytes}:
       do IO<Result<&2, &2, G.GStatus, List<&2, A>>>:
         wire : Result<&2, &2, G.GStatus, List<&2, List<&2, U32>>> <- Rpc.Grpc.stream(conn, path, bytes, ms)
-        return Result.bind(&2, &2, G.GStatus, List<&2, List<&2, U32>>, List<&2, A>, wire,
-          messages => responses(~A, ~decode, messages))
+        return Result.bind(&2, &2, G.GStatus, List<&2, List<&2, U32>>, List<&2, A>, wire, messages => responses(~A, ~decode, messages))
 
 def encoded(bytes: Maybe<&2, List<&2, U32>>) -> Result<&2, &2, G.GStatus, List<&2, U32>>:
   match bytes:
@@ -101,8 +99,6 @@ def serve_stream(~A: Data, ~B: Data, ~encode: B -> Maybe<&2, List<&2, U32>>,
         answer : Result<&2, &2, G.GStatus, List<&2, B>> <- handle(ctx, value)
         stream_reply(~B, ~encode, answer, sink)
 
-# A typed stream exposes one message at a time. The continuation retains
-# partial frames and unread bytes, including additional messages in one DATA.
 type Read<-A: Data> is Type:
   Item{value: A, next: Unit -> IO(Read<A>)}
   End{}
@@ -335,8 +331,6 @@ def write_list(~A: Data, result: Outcome(List<&2, A>), out: Write<A>) -> IO(Unit
 def list_handler(~A: Data, result: IO(Outcome(List<&2, A>)), out: Write<A>) -> IO(Unit):
   IO.bind(Outcome(List<&2, A>), Unit, result, r => write_list(~A, r, out))
 
-# Drain responses while sending a batch. A peer can reply to every request
-# as it arrives, even when a batch exceeds the HTTP/2 event channel capacity.
 def batch(~A: Data, ~B: Data, values: List<&2, A>, out: Write<A>, answer: IO(Outcome(B))) -> IO(Outcome(B)):
   do IO<Outcome(B)>:
     result : Chan(Outcome(B)) <- IO.fork(Outcome(B), answer)
@@ -350,8 +344,6 @@ def client_one(~A: Data, ~B: Data, values: List<&2, A>, out: Write<A>, incoming:
   batch(~A, ~B, values, out, IO.bind(Read<B>, Outcome(B), incoming,
     e => single(~B, e, G.GStatus{13, "expected one response message"})))
 
-# Publishing the stream id gives the timeout branch a stream to reset. If
-# the deadline wins during open, closing the slot makes a late opener cancel.
 def registered(~A: Data, active: Result<&1, &1, U32, Unit>, action: IO(Outcome(A))) -> IO(Outcome(A)):
   match active:
     case Done{_}: action
@@ -365,8 +357,6 @@ def opened(~A: Data, interact: U32 -> IO(Outcome(A)), +conn: Chan(H2.H2Msg), +ev
         active : Result<&1, &1, U32, Unit> <- Chan.send(U32, slot, sid)
         result : Outcome(A) <- registered(~A, active, interact(sid))
         Chan.close(H2.SEv, events)
-        # Reset is a no-op when both halves have already closed. It releases
-        # an open half when an application returns early or abandons a call.
         close_request(sid, conn, G.GStatus{1, "exchange finished"})
         return result
     case Some{H2.SGone{why}}: IO.pure(Outcome(A), Fail{G.GStatus{14, why}})
@@ -412,11 +402,8 @@ def exchange(~A: Data, ~B: Data, ~C: Data, ~encode: A -> Maybe<&2, List<&2, U32>
   do IO<Outcome(C)>:
     +events : Chan(H2.SEv) <- Chan.new(H2.SEv, 256)
     +slot : Chan(U32) <- Chan.new(U32, 1)
-    start : (U32 -> IO(Outcome(C))) = sid => interact(writer(~A, ~encode, Request{sid, conn}),
-      read(~B, ~decode, ready(Source{events, True{}}), G.GStatus{13, "invalid protobuf response"}))
-    action : IO(Outcome(C)) = IO.bind(Result<&1, &1, H2.H2Msg, Unit>, Outcome(C),
-      Chan.send(H2.H2Msg, conn, H2.MOpen{G.Grpc.call_headers(path, ms), False{}, events}),
-      ok => opening(~C, start, conn, events, slot, ok))
+    start : (U32 -> IO(Outcome(C))) = sid => interact(writer(~A, ~encode, Request{sid, conn}), read(~B, ~decode, ready(Source{events, True{}}), G.GStatus{13, "invalid protobuf response"}))
+    action : IO(Outcome(C)) = IO.bind(Result<&1, &1, H2.H2Msg, Unit>, Outcome(C), Chan.send(H2.H2Msg, conn, H2.MOpen{G.Grpc.call_headers(path, ms), False{}, events}), ok => opening(~C, start, conn, events, slot, ok))
     timed(~C, ms, action, slot, conn, events)
 
 type Call is Data:

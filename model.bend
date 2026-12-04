@@ -1,6 +1,5 @@
 import Base
 
-# Descriptor names use protoc's absolute form, e.g. ".acme.v1.Echo.Request".
 type Field is Data:
   Field{name: String, number: U32, kind: U32, target: String, repeated: Bool, optional: Bool, oneof: Maybe<&2, U32>, packed: Bool}
 

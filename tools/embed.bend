@@ -1,5 +1,3 @@
-# Embed each support module as short string literals. Walk the source once
-# so long lines and large modules fit the Bend compiler's stack.
 import Base
 import ./host.bend as Host
 
@@ -18,7 +16,6 @@ def push(s: String, acc: String) -> String:
 def push_literal(reversed: String, acc: String) -> String:
   push(String.quote(String.reverse(reversed)), push("    ", acc))
 
-# Batch 16 string-literal lines per write to avoid hundreds of tiny syscalls.
 def literals(text: String, remaining: Nat, reversed: String, lines: Nat, buf: String, f: File) -> IO(File):
   match text remaining lines:
     case SNil{} _ _:

@@ -1,7 +1,6 @@
 import Base
 import ./model.bend as M
 
-# Scalar maps are indexed by FieldDescriptorProto.Type.
 def scalar_name(kind: U32) -> String:
   match kind:
     case 1: "double"
@@ -72,8 +71,6 @@ def convert(+kind: U32, target: String, +verb: String) -> String:
     case 14: M.name(target) ++ "." ++ verb
     case _: "R." ++ verb ++ "_" ++ scalar_name(kind)
 
-# Slots bind the generated record label, type, default, and wire expressions
-# together so their order is identical in the type, encoder, and decoder.
 type Slot is Data:
   Slot{label: String, ty: String, zero: String, read: String, write: String, bucket: String}
 
@@ -491,8 +488,6 @@ def in_oneof(f: M.Field) -> Bool:
   M.Field{_, _, _, _, _, _, group, _} = f
   Maybe.is_some(&2, U32, group)
 
-# Small plain records decode faster with direct lookups. A shared index wins
-# for wider records and also supplies oneof ordering and the unknown-field bag.
 def need_index(slots: List<&2, Slot>, fields: List<&2, M.Field>, preserve: Bool) -> Bool:
   wide = Bool.not(List.is_empty(&2, Slot, List.drop(&2, Slot, slots, 4n)))
   preserve || wide || List.any(~&2, ~M.Field, ~in_oneof, fields)
@@ -529,9 +524,6 @@ def message_defs(m: M.Message, maps: Set(), cyclic: Bool, +preserve: Bool) -> St
     trailing_adapters(cyclic, n)
   ])
 
-# Visit child types before emitting the codec that calls them. A reference to
-# an active ancestor needs a forward adapter. All other adapters can follow
-# their codec definitions, including users of a recursive type.
 type Visit is Data:
   EnterType{name: String}
   FinishType{message: M.Message}
@@ -580,8 +572,6 @@ def walk(fuel: Nat, state: Walk) -> Set() & List<&2, M.Message>:
     case 1n+p Walk{Nil{}, _, _, forward, finished}: (forward, List.reverse(&2, M.Message, finished))
     case 1n+p state: walk(p, walk_step(state))
 
-# Every root is entered once and every visited message adds one leave event
-# and at most one enter per field. This bounds the work even for mutual cycles.
 def order(xs: List<&2, M.Message>, remaining: Map<&2, M.Message>, roots: List<&2, Visit>, fuel: Nat) -> Set() & List<&2, M.Message>:
   match xs:
     case Nil{}: walk(fuel, Walk{List.reverse(&2, Visit, roots), remaining, Set.new(), Set.new(), Nil{}})
@@ -622,8 +612,6 @@ def assemble_chunks(enums_rev: List<(Unit -> String)>, decls_rev: List<(Unit -> 
   c3 = List.reverse.go(&1, Unit -> String, decls_rev, c2)
   List.reverse.go(&1, Unit -> String, enums_rev, c3)
 
-# Keep each emission lazy. The plugin writes and releases each source fragment
-# as it goes, including when a request contains thousands of message types.
 def emit_chunks(+msgs: List<&2, M.Message>, enums: List<&2, M.Enum>, +preserve_unknown: Bool) -> List<(Unit -> String)>:
   +maps = map_set(msgs, Set.new())
   decls_rev = message_decls_rev(msgs, maps, preserve_unknown, Nil{})
