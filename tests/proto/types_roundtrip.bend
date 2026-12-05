@@ -126,8 +126,6 @@ def update(value: Maybe<&2, T.PB_types_AllScalars>) -> Maybe<&2, List<&2, U32>>:
       encode_if(ok, updated)
     case _: None{}
 
-# Duplicate map keys keep the last entry, and a map entry omitting its
-# message value field decodes to the value type's default instance.
 def check_dup_map(value: Maybe<&2, T.PB_types_AllScalars>) -> Bool:
   match value:
     case Some{T.PB_types_AllScalars{_, _, _, _, _, _, _, _, _, _, _, m, _}}:

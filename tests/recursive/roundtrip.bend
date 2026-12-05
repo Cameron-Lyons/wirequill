@@ -32,7 +32,6 @@ def mutual(result: Maybe<&2, S.PB_tree_Envelope>) -> Bool:
     case _: False{}
 
 def main() -> IO(Unit):
-  # The first peer is cleared by the id and must not merge into the later peer.
   wire : List<&2, U32> = [18, 3, 10, 1, 88, 26, 3, 10, 1, 89, 32, 9, 26, 2, 32, 7]
   corrupt : List<&2, U32> = [26, 3, 10, 1, 255, 32, 9]
   do IO<Unit>:

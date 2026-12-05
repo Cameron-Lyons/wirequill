@@ -7,7 +7,6 @@ def check(ok: Bool, description: String) -> IO(Unit):
     case True{}: IO.pure(Unit, Unit{})
     case False{}: IO.die(Unit, 1, description)
 
-# 1 (unpacked), 150 and 255 (packed), then 2 (unpacked).
 def mixed(fs: Maybe<&2, List<&2, R.Field>>) -> Maybe<&2, List<&2, R.Value>>:
   match fs:
     case None{}: None{}

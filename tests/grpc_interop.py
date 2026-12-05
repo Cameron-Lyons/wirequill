@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""External bidirectional gRPC (h2c, h2s TLS/mTLS, gzip, *-bin/status-details,
->4 MiB message limits, multiplexed deadlines, GOAWAY, PING) and ProtoJSON
-interoperability test between Wirequill (Bend) and Python grpcio / protobuf."""
+"""Run bidirectional gRPC and ProtoJSON interoperability tests between Wirequill and Python grpcio.
+
+Covers h2c, h2s TLS, mTLS, gzip compression, binary metadata, status details,
+message limits over 4 MiB, multiplexed deadlines, GOAWAY draining, and PING.
+"""
 
 from __future__ import annotations
 
 import base64
+import importlib
 import json
 import math
 import os
@@ -26,7 +29,7 @@ from google.protobuf import json_format
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MAX_MSG_BYTES = 8 * 1024 * 1024
-LARGE_PAYLOAD_LEN = 4608 * 1024  # 4.5 MiB (> 4 MiB default limit)
+LARGE_PAYLOAD_LEN = 4608 * 1024
 
 
 def find_free_port() -> int:
@@ -115,7 +118,6 @@ def compile_stubs(work: Path):
 
     subprocess.run([bend, "tests/fixtures.bend", str(fixtures_dir)], cwd=REPO_ROOT, check=True, timeout=60)
 
-    # Generate Python protobuf & gRPC stubs with grpc_tools.protoc.
     for proto in ("echo.proto", "blob.proto"):
         subprocess.run(
             [
@@ -144,7 +146,6 @@ def compile_stubs(work: Path):
             timeout=30,
         )
 
-    # Build Wirequill if needed and generate Bend stubs.
     plugin = REPO_ROOT / "build" / "protoc-gen-wirequill"
     if not plugin.exists():
         subprocess.run([bend, "build.bend"], cwd=REPO_ROOT, check=True, timeout=180)
@@ -185,26 +186,22 @@ def compile_stubs(work: Path):
     subprocess.run([bend, str(bend_out / "json_interop_cli.bend"), "-o", str(json_binary)], cwd=REPO_ROOT, check=True, timeout=180)
 
     sys.path.insert(0, str(py_out))
-    import blob_pb2  # type: ignore[import-not-found]
-    import blob_pb2_grpc  # type: ignore[import-not-found]
-    import common_pb2  # type: ignore[import-not-found]
-    import echo_pb2  # type: ignore[import-not-found]
-    import echo_pb2_grpc  # type: ignore[import-not-found]
-    import fixture_pb2  # type: ignore[import-not-found]
-    import types_pb2  # type: ignore[import-not-found]
-    import wkt_pb2  # type: ignore[import-not-found]
+    importlib.invalidate_caches()
+    stub_names = (
+        "blob_pb2",
+        "blob_pb2_grpc",
+        "common_pb2",
+        "echo_pb2",
+        "echo_pb2_grpc",
+        "fixture_pb2",
+        "types_pb2",
+        "wkt_pb2",
+    )
 
     return {
         "binary": binary,
         "json_binary": json_binary,
-        "echo_pb2": echo_pb2,
-        "echo_pb2_grpc": echo_pb2_grpc,
-        "blob_pb2": blob_pb2,
-        "blob_pb2_grpc": blob_pb2_grpc,
-        "wkt_pb2": wkt_pb2,
-        "types_pb2": types_pb2,
-        "fixture_pb2": fixture_pb2,
-        "common_pb2": common_pb2,
+        **{name: importlib.import_module(name) for name in stub_names},
     }
 
 
@@ -399,10 +396,9 @@ def make_python_server(mods, tls_creds=None):
 def test_bend_client_to_python_server(mods, certs: Path) -> None:
     binary = mods["binary"]
 
-    # 1a. h2c
     server, port, cancel_ev = make_python_server(mods, tls_creds=None)
     try:
-        res = subprocess.run([str(binary), "client", str(port)], capture_output=True, text=True, timeout=60)
+        res = subprocess.run([str(binary), "client", str(port)], check=False, capture_output=True, text=True, timeout=60)
         if res.returncode != 0:
             raise AssertionError(f"Bend h2c client failed (exit {res.returncode}):\nstdout:\n{res.stdout}\nstderr:\n{res.stderr}")
         if "Bend client (h2c) -> Python grpcio server passed" not in res.stdout:
@@ -413,7 +409,6 @@ def test_bend_client_to_python_server(mods, certs: Path) -> None:
     finally:
         server.stop(grace=1)
 
-    # 1b. h2s TLS (server authentication)
     srv_key = (certs / "server.key").read_bytes()
     srv_cert = (certs / "server.pem").read_bytes()
     ca_cert = (certs / "ca.pem").read_bytes()
@@ -423,6 +418,7 @@ def test_bend_client_to_python_server(mods, certs: Path) -> None:
     try:
         res = subprocess.run(
             [str(binary), "client-h2s", str(port), str(certs / "ca.pem")],
+            check=False,
             capture_output=True,
             text=True,
             timeout=60,
@@ -435,7 +431,6 @@ def test_bend_client_to_python_server(mods, certs: Path) -> None:
     finally:
         server.stop(grace=1)
 
-    # 1c. h2s mTLS (mutual authentication)
     mtls_creds = grpc.ssl_server_credentials(
         ((srv_key, srv_cert),),
         root_certificates=ca_cert,
@@ -452,6 +447,7 @@ def test_bend_client_to_python_server(mods, certs: Path) -> None:
                 str(certs / "client.pem"),
                 str(certs / "client.key"),
             ],
+            check=False,
             capture_output=True,
             text=True,
             timeout=60,
@@ -474,7 +470,6 @@ def run_python_client_checks(channel, mods, authority: str, proc: subprocess.Pop
     stub = echo_pb2_grpc.EchoStub(channel)
     transfer = blob_pb2_grpc.TransferStub(channel)
 
-    # 1. Unary + custom ASCII & *-bin metadata + :authority + grpc-timeout observation
     req_bin = bytes([0, 1, 2, 127, 128, 254, 255])
     m1_bin = bytes([10, 0, 20])
     m2_bin = bytes([250, 255])
@@ -502,13 +497,11 @@ def run_python_client_checks(channel, mods, authority: str, proc: subprocess.Pop
     assert trail_md.get("x-echo-multi-bin") == [m1_bin + m2_bin], f"{label}: multi-bin mismatch: {trail_md}"
     assert trail_md.get("x-server-trail") == ["unary-ok"], f"{label}: trailer mismatch: {trail_md}"
 
-    # 2. Server streaming
     stream_call = stub.List(echo_pb2.Value(value=42), timeout=5.0, metadata=(("x-client-id", "py-list"),))
     assert [item.value for item in stream_call] == [1, 42]
     assert md_dict(stream_call.initial_metadata()).get("x-stream-init") == ["list-start"]
     assert md_dict(stream_call.trailing_metadata()).get("x-stream-trail") == ["list-end"]
 
-    # 3. Client streaming
     col_resp, col_call = stub.Collect.with_call(
         iter([echo_pb2.Value(value=12), echo_pb2.Value(value=30)]),
         timeout=5.0,
@@ -518,7 +511,6 @@ def run_python_client_checks(channel, mods, authority: str, proc: subprocess.Pop
     assert md_dict(col_call.initial_metadata()).get("x-collect-init") == ["collect-start"]
     assert md_dict(col_call.trailing_metadata()).get("x-collect-trail") == ["collect-end"]
 
-    # 4. Interactive duplex bidirectional streaming
     req_q: queue.Queue = queue.Queue()
     req_q.put(echo_pb2.Value(value=1))
 
@@ -537,7 +529,6 @@ def run_python_client_checks(channel, mods, authority: str, proc: subprocess.Pop
     assert md_dict(chat_call.initial_metadata()).get("x-chat-init") == ["chat-start"]
     assert md_dict(chat_call.trailing_metadata()).get("x-chat-trail") == ["chat-end"]
 
-    # 5. Non-OK status + UTF-8/newline percent-encoding + initial & trailing metadata
     try:
         stub.Say(echo_pb2.Value(value=13), timeout=5.0)
         raise AssertionError("expected PERMISSION_DENIED")
@@ -547,7 +538,6 @@ def run_python_client_checks(channel, mods, authority: str, proc: subprocess.Pop
         assert md_dict(err.initial_metadata()).get("x-err-init") == ["before-abort"]
         assert md_dict(err.trailing_metadata()).get("x-err-trail") == ["after-abort"]
 
-    # 6. Trailers-Only non-OK status
     try:
         stub.Say(echo_pb2.Value(value=14), timeout=5.0)
         raise AssertionError("expected NOT_FOUND")
@@ -557,7 +547,6 @@ def run_python_client_checks(channel, mods, authority: str, proc: subprocess.Pop
         assert list(err.initial_metadata()) == []
         assert md_dict(err.trailing_metadata()).get("x-err-trail") == ["trailers-only"]
 
-    # 7. grpc-status-details-bin + *-bin error metadata
     try:
         stub.Say(echo_pb2.Value(value=911), timeout=5.0)
         raise AssertionError("expected INVALID_ARGUMENT")
@@ -572,18 +561,15 @@ def run_python_client_checks(channel, mods, authority: str, proc: subprocess.Pop
         decoded_det.ParseFromString(det_raw)
         assert decoded_det.value == 777, f"{label}: status-details mismatch: {decoded_det.value}"
 
-    # 8. gzip compression in BOTH directions
     gz_payload = (b"Wirequill gzip interoperability payload! " * 512)
     gz_resp = transfer.Echo(blob_pb2.Blob(data=gz_payload), timeout=10.0, compression=grpc.Compression.Gzip)
     assert gz_resp.data == gz_payload, f"{label}: gzip round-trip mismatch"
 
-    # 9. Configurable >4 MiB payload (4.5 MiB)
     big_payload = bytes((i % 251) for i in range(4096)) * (LARGE_PAYLOAD_LEN // 4096)
     assert len(big_payload) == LARGE_PAYLOAD_LEN
     big_resp = transfer.Echo(blob_pb2.Blob(data=big_payload), timeout=30.0)
     assert len(big_resp.data) == LARGE_PAYLOAD_LEN and big_resp.data == big_payload, f"{label}: 4.5 MiB mismatch"
 
-    # 10. Multiplexed concurrent deadline cancellations on ONE shared HTTP/2 connection
     with futures.ThreadPoolExecutor(max_workers=8) as pool:
         slow_futs = [pool.submit(stub.Say, echo_pb2.Value(value=99), 0.05) for _ in range(4)]
         fast_futs = [pool.submit(stub.Say, echo_pb2.Value(value=7), 5.0) for _ in range(4)]
@@ -596,10 +582,8 @@ def run_python_client_checks(channel, mods, authority: str, proc: subprocess.Pop
         for ff in fast_futs:
             assert ff.result(timeout=10.0).value == 7
 
-    # Post-cancellation health check
     assert stub.Say(echo_pb2.Value(value=7), timeout=5.0).value == 7
 
-    # 11. Graceful GOAWAY shutdown draining an active in-flight slow RPC (Say(88), 250ms)
     inflight_fut = stub.Say.future(echo_pb2.Value(value=88), timeout=5.0)
     time.sleep(0.05)
     assert proc.stdin is not None
@@ -628,8 +612,8 @@ def readline_with_timeout(proc: subprocess.Popen, timeout_s: float, what: str) -
             if proc.stderr is not None:
                 try:
                     stderr_out = proc.stderr.read()
-                except Exception:
-                    pass
+                except (OSError, ValueError) as exc:
+                    stderr_out = f"<stderr read failed: {exc}>"
             raise AssertionError(f"Timed out after {timeout_s}s waiting for {what}; stderr={stderr_out!r}")
         ready, _, _ = select.select([fd], [], [], rem)
         if not ready:
@@ -685,7 +669,6 @@ def test_python_client_to_bend_server(mods, certs: Path) -> None:
         ("grpc.max_receive_message_length", MAX_MSG_BYTES),
     ]
 
-    # 2a. h2c
     port = find_free_port()
     proc = start_bend_server([str(binary), "server", str(port)])
     try:
@@ -701,7 +684,6 @@ def test_python_client_to_bend_server(mods, certs: Path) -> None:
     finally:
         stop_proc(proc)
 
-    # 2b. h2s TLS
     port = find_free_port()
     proc = start_bend_server(
         [str(binary), "server-h2s", str(port), str(certs / "server.pem"), str(certs / "server.key")]
@@ -720,7 +702,6 @@ def test_python_client_to_bend_server(mods, certs: Path) -> None:
     finally:
         stop_proc(proc)
 
-    # 2c. h2s mTLS (verify untrusted/missing client cert rejected, valid client cert succeeds!)
     port = find_free_port()
     proc = start_bend_server(
         [
@@ -733,7 +714,6 @@ def test_python_client_to_bend_server(mods, certs: Path) -> None:
         ]
     )
     try:
-        # Missing client cert must fail
         no_cli_ch = grpc.secure_channel(
             f"127.0.0.1:{port}",
             grpc.ssl_channel_credentials(root_certificates=ca_pem),
@@ -748,7 +728,6 @@ def test_python_client_to_bend_server(mods, certs: Path) -> None:
         finally:
             no_cli_ch.close()
 
-        # Untrusted client cert must fail
         bad_cli_ch = grpc.secure_channel(
             f"127.0.0.1:{port}",
             grpc.ssl_channel_credentials(
@@ -767,7 +746,6 @@ def test_python_client_to_bend_server(mods, certs: Path) -> None:
         finally:
             bad_cli_ch.close()
 
-        # Valid client cert succeeds across the full suite + GOAWAY drain
         mtls_ch = grpc.secure_channel(
             f"127.0.0.1:{port}",
             grpc.ssl_channel_credentials(
@@ -788,6 +766,7 @@ def test_python_client_to_bend_server(mods, certs: Path) -> None:
 def run_protojson_bin(binary: Path, kind: str, op: str, data: bytes) -> bytes:
     res = subprocess.run(
         [str(binary), kind, op],
+        check=False,
         input=data,
         capture_output=True,
         timeout=30,
@@ -804,7 +783,6 @@ def test_protojson_interop(mods) -> None:
     fixture_pb2 = mods["fixture_pb2"]
     common_pb2 = mods["common_pb2"]
 
-    # 1. Rich WKT Bundle cross-check
     bundle = wkt_pb2.Bundle()
     bundle.ts.seconds = 1700000000
     bundle.ts.nanos = 123456000
@@ -815,7 +793,7 @@ def test_protojson_interop(mods) -> None:
     bundle.st["nil"] = None
     bundle.st["nested"] = {"msg": "café"}
     bundle.st["arr"] = [1.25, "ok", False, None]
-    bundle.val.null_value = 0  # explicit JSON null Value!
+    bundle.val.null_value = 0
     bundle.lv.values.add(number_value=42.25)
     bundle.lv.values.add(string_value="hello")
     bundle.lv.values.add(null_value=0)
@@ -825,30 +803,28 @@ def test_protojson_interop(mods) -> None:
     bundle.w_float.value = -3.25
     bundle.w_int64.value = -9223372036854775808
     bundle.w_uint64.value = 18446744073709551615
-    bundle.w_int32.value = 0  # present zero wrapper!
+    bundle.w_int32.value = 0
     bundle.w_uint32.value = 4294967295
-    bundle.w_bool.value = False  # present false wrapper!
-    bundle.w_string.value = ""  # present empty wrapper!
+    bundle.w_bool.value = False
+    bundle.w_string.value = ""
     bundle.w_bytes.value = b"\x00\xff\x78\xab"
     bundle.custom_field = "emoji 😀 & \"quotes\" \\ \n\t"
     bundle.color = wkt_pb2.RED
     bundle.colors.extend([wkt_pb2.GREEN, 99])
-    bundle.opt_int = 0  # proto3 optional present zero!
-    bundle.text_pick = ""  # active oneof with empty string!
+    bundle.opt_int = 0
+    bundle.text_pick = ""
     bundle.counts["big"] = -9000000000000000000
     bundle.counts["small"] = 7
     bundle.flags[True] = "yes"
     bundle.flags[False] = "no"
     bundle.by_code[-5] = wkt_pb2.GREEN
 
-    # Direction A: Python MessageToJson -> Bend from_json -> wire -> Python FromString
     py_json = json_format.MessageToJson(bundle)
     bend_wire = run_protojson_bin(binary, "bundle", "json2wire", py_json.encode("utf-8"))
     parsed_a = wkt_pb2.Bundle()
     parsed_a.ParseFromString(bend_wire)
     assert parsed_a == bundle, f"Bundle MessageToJson -> Bend mismatch:\nexpected:\n{bundle}\ngot:\n{parsed_a}"
 
-    # Direction B: Python wire -> Bend to_json -> Python json_format.Parse
     bend_json = run_protojson_bin(binary, "bundle", "wire2json", bundle.SerializeToString()).decode("utf-8")
     obj = json.loads(bend_json)
     assert obj["ts"] == "2023-11-14T22:13:20.123456Z", f"bad Timestamp JSON: {obj['ts']}"
@@ -871,7 +847,6 @@ def test_protojson_interop(mods) -> None:
     json_format.Parse(bend_json, parsed_b)
     assert parsed_b == bundle, f"Bundle Bend to_json -> Parse mismatch:\njson={bend_json}\nexpected:\n{bundle}\ngot:\n{parsed_b}"
 
-    # Special float/double values (NaN, Infinity, -Infinity) via wrappers
     special = wkt_pb2.Bundle()
     special.w_double.value = float("inf")
     special.w_float.value = float("-inf")
@@ -888,7 +863,6 @@ def test_protojson_interop(mods) -> None:
     nan_msg.ParseFromString(nan_wire)
     assert math.isnan(nan_msg.w_double.value) and math.isnan(nan_msg.w_float.value)
 
-    # 2. AllScalars cross-check
     sc = types_pb2.AllScalars(
         ratio=-12.5,
         scale=-3.25,
@@ -919,7 +893,6 @@ def test_protojson_interop(mods) -> None:
     json_format.Parse(sc_bend_json, sc_b)
     assert sc_b == sc
 
-    # 3. sample.Item cross-check
     item = fixture_pb2.Item(
         count=0,
         deltas=[-1, 300],
@@ -942,7 +915,6 @@ def test_protojson_interop(mods) -> None:
     json_format.Parse(it_bend_json, it_b)
     assert it_b == item
 
-    # 4. ignore_unknown parity & strict rejection parity
     unk_json = b'{"unknownField":{"nested":[1,2,3]},"color":"UNKNOWN_FUTURE_ENUM","colors":["RED","BOGUS","GREEN"],"custom_field":"ok"}'
     py_ign = wkt_pb2.Bundle()
     json_format.Parse(unk_json.decode("utf-8"), py_ign, ignore_unknown_fields=True)
@@ -951,7 +923,6 @@ def test_protojson_interop(mods) -> None:
     bend_ign.ParseFromString(bend_ign_wire)
     assert bend_ign == py_ign, f"ignore_unknown parity mismatch:\npy={py_ign}\nbend={bend_ign}"
 
-    # Strict mode rejects unknown field, duplicate oneof, invalid FieldMask, bad int64
     for bad in (
         b'{"unknownField":1}',
         b'{"textPick":"a","numPick":2}',
@@ -959,7 +930,7 @@ def test_protojson_interop(mods) -> None:
         b'{"wInt64":"99999999999999999999999"}',
         b'{"wFloat":1e39}',
     ):
-        r = subprocess.run([str(binary), "bundle", "json2wire"], input=bad, capture_output=True, timeout=15)
+        r = subprocess.run([str(binary), "bundle", "json2wire"], check=False, input=bad, capture_output=True, timeout=15)
         assert r.returncode != 0, f"Bend unexpectedly accepted invalid ProtoJSON: {bad!r}"
 
     print("ProtoJSON <-> google.protobuf.json_format bidirectional cross-check passed", flush=True)

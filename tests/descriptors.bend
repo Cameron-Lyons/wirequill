@@ -15,8 +15,6 @@ def object_field(tag: U32, fields: W.Doc) -> R.Field:
 
 def request(fields: W.Doc) -> W.Checked(D.Schema):
   legacy = object_field(15, [text_field(1, "legacy.proto"), text_field(2, "old"), object_field(4, [text_field(1, "Legacy")])])
-  # As in an ordinary custom-options import, the proto2 file has no syntax
-  # tag and is included in proto_file even though it isn't a generated root.
   file = object_field(15, text_field(1, "api.proto") <> text_field(3, "legacy.proto") <> text_field(12, "proto3") <> fields)
   D.request([text_field(1, "api.proto"), legacy, file])
 
@@ -25,7 +23,6 @@ def grouped(real: U32) -> W.Checked(D.Schema):
   count = object_field(2, [text_field(1, "item_count"), number_field(3, 2), number_field(5, 13), number_field(9, 1), number_field(17, 1), text_field(10, "customCount")])
   choice = object_field(8, [text_field(1, "choice")])
   synthetic = object_field(8, [text_field(1, "_item_count")])
-  # Singular package fields follow the ordinary last-occurrence rule.
   request([text_field(2, "earlier"), text_field(2, "api.types"), object_field(4, [text_field(1, "Item"), selected, count, choice, synthetic])])
 
 def kept_groups(r: W.Checked(D.Schema)) -> Bool:
@@ -48,7 +45,6 @@ def duplicates(second: R.Field) -> W.Checked(D.Schema):
   request([object_field(4, [text_field(1, "Item"), scalar("a", 1), second])])
 
 def duplicate_symbol() -> W.Checked(D.Schema):
-  # Messages and enums share a protobuf namespace and a generated type prefix.
   value = object_field(2, [text_field(1, "UNKNOWN"), number_field(2, 0)])
   request([object_field(4, [text_field(1, "Item")]), object_field(5, [text_field(1, "Item"), value])])
 

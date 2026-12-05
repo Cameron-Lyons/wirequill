@@ -1,6 +1,3 @@
-// Wirequill transport effects: JavaScript lane fallback.
-// Native HTTP/2 + TLS + Unix socket transport runs on the native C lane (effs/transport.c).
-
 const wq_native_only = (what) => io_fail(4000, `${what} requires the native Bend lane`);
 
 io_eff(CID(Transport.unix_listen), (_path, _mode) => wq_native_only("Unix sockets"));

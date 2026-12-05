@@ -2,7 +2,6 @@ import Base
 import ./schema.bend as S
 import ./runtime.bend as R
 
-# Match protoc's input as typed data, update its optional count, and re-encode.
 def update(value: Maybe<&2, S.PB_sample_Item>) -> Maybe<&2, List<&2, U32>>:
   match value:
     case Some{S.PB_sample_Item{Some{0}, [4294967295, 300], Some{S.PB_sample_types_Label{"café"}}, [0, 255, 120], S.PB_sample_types_State{4294967295}, totals, Some{S.PB_sample_Item_Metadata{4294967295}}, [R.Word64{2147483648, 0}], Some{S.Choice_0_PB_sample_Item_enabled{False{}}}}}:
@@ -14,8 +13,6 @@ def last_map_value(entries: List<&2, S.PB_sample_Item_TotalsEntry>) -> Bool:
     case [S.PB_sample_Item_TotalsEntry{"K", R.Word64{0, 2}}]: True{}
     case _: False{}
 
-# Interleaved packed and unpacked values belong to one repeated field.
-# A wrong-wire occurrence cannot switch a oneof or overwrite an optional.
 def routed(value: Maybe<&2, S.PB_sample_Item>) -> Bool:
   match value:
     case Some{S.PB_sample_Item{Some{7}, [1, 2, 3], None{}, Nil{}, _, totals, None{}, Nil{}, Some{S.Choice_0_PB_sample_Item_enabled{False{}}}}}:

@@ -1,6 +1,3 @@
-# Bidirectional external gRPC (h2c, h2s TLS/mTLS, gzip, *-bin/status-details,
-# >4 MiB limits, multiplexed deadlines, GOAWAY, PING) and ProtoJSON interop
-# driver paired with tests/grpc_interop.py.
 import Base
 import ./schema.bend as S
 import ./grpc_runtime.bend as GR
@@ -70,10 +67,6 @@ def collected(r: GR.Outcome(List<&2, S.PB_demo_Value>)) -> GR.Outcome(S.PB_demo_
 
 def must_encode_val(v: S.PB_demo_Value) -> List<&2, U32>:
   Maybe.default(&2, List<&2, U32>, S.PB_demo_Value.encode(v), Nil{})
-
-# ---------------------------------------------------------------------------
-# Server handlers (Python grpcio client -> Bend server)
-# ---------------------------------------------------------------------------
 
 def ctx_timeout(ctx: GR.Context) -> U32:
   match ctx:
@@ -253,10 +246,6 @@ def run_server_h2s(port: U32, cert_path: String, key_path: String, ca_path: Mayb
     handle : GR.ServerHandle <- GR.serve_tls(~handle_server, listener, tls, server_opts())
     IO.print("READY")
     wait_shutdown_signal(handle)
-
-# ---------------------------------------------------------------------------
-# Client checks (Bend client -> Python grpcio server)
-# ---------------------------------------------------------------------------
 
 def unwrap_conn(label: String, r: Result<&2, &2, GR.GStatus, Chan(H2.H2Msg)>) -> IO(Chan(H2.H2Msg)):
   match r:
@@ -517,13 +506,11 @@ def run_client_suite(+conn: Chan(H2.H2Msg), +auth: String, run_large: Bool) -> I
         [Hp.Header{"x-client-id", "bend-chat"}]))
     check_chat_batch(r_bb)
 
-    # Error statuses & metadata
     r_e1 : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{13}, GR.CallOptions.default(5000))
     check_err_with_init(r_e1)
     r_e2 : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{14}, GR.CallOptions.default(5000))
     check_err_trailers_only(r_e2)
 
-    # *-bin binary metadata & grpc-status-details-bin
     bopts0 : GR.CallOptions = GR.CallOptions.with_authority(GR.CallOptions.default(5000), auth)
     bopts1 : GR.CallOptions = GR.CallOptions.with_bin_header(bopts0, "x-req-bin", raw_req)
     bopts2 : GR.CallOptions = GR.CallOptions.with_bin_header(bopts1, "x-multi-bin", p1)
@@ -533,15 +520,12 @@ def run_client_suite(+conn: Chan(H2.H2Msg), +auth: String, run_large: Bool) -> I
     r_det : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{911}, GR.CallOptions.default(5000))
     check_bin_err_details(r_det)
 
-    # gzip compression (both directions against Python grpcio)
     gz_opts : GR.CallOptions = GR.CallOptions.with_gzip(GR.CallOptions.with_authority(GR.CallOptions.default(10000), auth))
     r_gz : GR.ResponseOutcome(S.PB_demo_Blob) <- S.PB_demo_Transfer.call_with_options.Echo(conn, S.PB_demo_Blob{gz_data}, gz_opts)
     check_blob_len_sum("gzip interop", r_gz, 16384, gz_sum)
 
-    # Configurable >4 MiB payload (4.5 MiB = 4,718,592 bytes)
     run_large_check(run_large, conn, auth)
 
-    # Multiplexed concurrent deadline cancellations on ONE shared HTTP/2 connection
     t1 : Chan(GR.ResponseOutcome(S.PB_demo_Value)) <- IO.fork(GR.ResponseOutcome(S.PB_demo_Value),
       S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{99}, GR.CallOptions.default(40)))
     t2 : Chan(GR.ResponseOutcome(S.PB_demo_Value)) <- IO.fork(GR.ResponseOutcome(S.PB_demo_Value),
@@ -567,7 +551,6 @@ def run_client_suite(+conn: Chan(H2.H2Msg), +auth: String, run_large: Bool) -> I
     check_timeout(r5)
     check_unary(r6, auth)
 
-    # PING and post-multiplexed-cancellation health check
     p_res : Result<&2, &2, GR.GStatus, U32> <- GR.ping(conn, 5000)
     check_ping("client ping", p_res)
     r_after : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{42}, unary_opts)

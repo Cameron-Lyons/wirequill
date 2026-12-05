@@ -1,7 +1,3 @@
-# Wave 1 transport metadata & lifecycle integration suite (Echo service):
-# - Binary metadata (*-bin) headers/trailers + grpc-status-details-bin protobuf round-trip
-# - Graceful server shutdown (GOAWAY draining active streams before closing)
-# - Client PING, background keepalive monitor, and reconnect with exponential backoff
 import Base
 import ./schema.bend as S
 import ./grpc_runtime.bend as GR
@@ -79,7 +75,6 @@ def expect_ping_fail(label: String, r: Result<&2, &2, GR.GStatus, U32>) -> IO(Un
 def must_encode_val(v: S.PB_demo_Value) -> List<&2, U32>:
   Maybe.default(&2, List<&2, U32>, S.PB_demo_Value.encode(v), Nil{})
 
-# Single unified MetaHandlers dispatch for binary metadata, GOAWAY delay (88), and PING/reconnect.
 def echo_meta_say(ctx: GR.Context, value: S.PB_demo_Value) -> IO(GR.ServerReply<S.PB_demo_Value>):
   match value:
     case S.PB_demo_Value{88}:
@@ -130,9 +125,6 @@ def with_h2c(opts: GR.ServeOptions,
   do IO<Unit>:
     pair : Listener & U32 <- IO.try(Listener & U32, Tr.Transport.tcp_listen("127.0.0.1", 0))
     with_h2c_pair(pair, opts, body)
-
-# 1. Binary metadata (*-bin) & grpc-status-details-bin tests
-# ----------------------------------------------------------
 
 def check_multi_bin(xs: List<&2, List<&2, U32>>) -> Bool:
   match xs:
@@ -192,16 +184,12 @@ def test_bin_metadata_and_details() -> IO(Unit):
     r_det : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{911}, GR.CallOptions.default(3000))
     check_bin_err_details(r_det)
 
-    # Invalid base64 in raw *-bin header must fail validation locally with INVALID_ARGUMENT (3)
     bad_opts : GR.CallOptions = GR.CallOptions.with_header(GR.CallOptions.default(3000), "x-bad-bin", "not!valid!b64")
     r_bad : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{1}, bad_opts)
     expect_resp_err(S.PB_demo_Value, "invalid *-bin base64", r_bad, 3)
 
     GR.close(conn)
     GR.ServerHandle.shutdown(handle, 3000))
-
-# 2. Graceful server shutdown (GOAWAY draining active streams)
-# ------------------------------------------------------------
 
 def test_goaway_shutdown() -> IO(Unit):
   with_h2c(GR.ServeOptions.default(), +port => handle => do IO<Unit>:
@@ -227,9 +215,6 @@ def test_goaway_shutdown() -> IO(Unit):
     expect_any_fail(S.PB_demo_Value, "goaway post-shutdown RPC", after)
     new_c : Result<&2, &2, GR.GStatus, Chan(H2.H2Msg)> <- GR.connect_h2c("127.0.0.1", port, 500)
     expect_conn_fail("goaway post-shutdown connect", new_c))
-
-# 3. Client PING, background keepalive, and reconnect helper
-# ----------------------------------------------------------
 
 def delayed_unix_server(path: String, delay_ms: U32) -> IO(Unit):
   do IO<Unit>:

@@ -146,8 +146,6 @@ def check_fields_go(xs: List<&2, M.Field>, +scope: String, state: W.Checked(Fiel
       check_fields_go(t, scope,
         check_field_name(Set.has(names, name), tags, name, U32.show(number), scope, next_group(group, groups)))
 
-# Accumulate messages and enums into reversed lists so nested declarations avoid
-# O(depth * N) list copying.
 type DeclAcc is Data:
   DeclAcc{msgs_rev: List<&2, M.Message>, enums_rev: List<&2, M.Enum>}
 

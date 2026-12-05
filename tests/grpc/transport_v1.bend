@@ -1,8 +1,5 @@
-# Wave 1 transport TLS & mTLS integration suite (Echo service):
-# - Native OpenSSL TLS (h2s ALPN "h2") + IP SAN + wrong SNI + untrusted CA
-# - Mutual TLS (mTLS): valid client cert, missing client cert, untrusted client cert
-# (Metadata/GOAWAY/PING/reconnect live in transport_v1_lifecycle.bend and gzip/limits
-# live in transport_v1_codec.bend so each binary stays well within 7 GiB CI compile RAM.)
+# Keep TLS tests separate from transport_v1_codec.bend and transport_v1_lifecycle.bend
+# so each binary builds within 7 GiB of CI RAM.
 import Base
 import ./schema.bend as S
 import ./grpc_runtime.bend as GR
@@ -106,8 +103,8 @@ def with_h2s(tls: GR.TlsServerConfig, opts: GR.ServeOptions,
     pair : Listener & U32 <- IO.try(Listener & U32, Tr.Transport.tcp_listen("127.0.0.1", 0))
     with_h2s_pair(pair, tls, opts, body)
 
-# In TLS 1.3 a server rejects a missing/untrusted client cert after the client's
-# Finished message, so either connect_h2s fails directly OR the first RPC fails.
+# In TLS 1.3, a server rejects a missing or untrusted client certificate after
+# the client Finished message, so either connect_h2s or the first RPC fails.
 def expect_mtls_rejected(label: String, conn_res: Result<&2, &2, GR.GStatus, Chan(H2.H2Msg)>) -> IO(Unit):
   match conn_res:
     case Fail{_}: IO.pure(Unit, Unit{})
@@ -128,7 +125,6 @@ def test_tls_and_mtls(+certs: String) -> IO(Unit):
     +other_cert : String <- IO.try(String, Tr.Transport.read_pem(certs ++ "/other_client.pem"))
     +other_key : String <- IO.try(String, Tr.Transport.read_pem(certs ++ "/other_client.key"))
 
-    # 1a. Server TLS (h2s) with ALPN "h2"
     with_h2s(GR.TlsServerConfig.with_pem(srv_cert, srv_key), GR.ServeOptions.default(),
       +port => handle => do IO<Unit>:
         c_res : Result<&2, &2, GR.GStatus, Chan(H2.H2Msg)> <-
@@ -142,7 +138,6 @@ def test_tls_and_mtls(+certs: String) -> IO(Unit):
         expect_ping_ok("h2s ping", p_res)
         GR.close(conn)
 
-        # IP SAN verification ("127.0.0.1")
         ip_res : Result<&2, &2, GR.GStatus, Chan(H2.H2Msg)> <-
           GR.connect_h2s("127.0.0.1", port, GR.TlsClientConfig.with_ca_pem("127.0.0.1", ca_pem), 5000)
         +ip_conn : Chan(H2.H2Msg) <- unwrap_conn("h2s IP SAN", ip_res)
@@ -150,22 +145,18 @@ def test_tls_and_mtls(+certs: String) -> IO(Unit):
         expect_outcome_val("h2s IP SAN unary", ip_u, 7)
         GR.close(ip_conn)
 
-        # Wrong SNI hostname must be rejected
         bad_sni : Result<&2, &2, GR.GStatus, Chan(H2.H2Msg)> <-
           GR.connect_h2s("127.0.0.1", port, GR.TlsClientConfig.with_ca_pem("wrong.example.test", ca_pem), 5000)
         expect_conn_fail("h2s wrong SNI", bad_sni)
 
-        # Untrusted CA must be rejected
         bad_ca : Result<&2, &2, GR.GStatus, Chan(H2.H2Msg)> <-
           GR.connect_h2s("127.0.0.1", port, GR.TlsClientConfig.with_ca_pem("localhost", other_ca), 5000)
         expect_conn_fail("h2s wrong CA", bad_ca)
 
         GR.ServerHandle.shutdown(handle, 3000))
 
-    # 1b. Mutual TLS (mTLS)
     with_h2s(GR.TlsServerConfig.with_mtls_pem(srv_cert, srv_key, ca_pem), GR.ServeOptions.default(),
       +mport => mhandle => do IO<Unit>:
-        # Valid client cert succeeds
         m_res : Result<&2, &2, GR.GStatus, Chan(H2.H2Msg)> <-
           GR.connect_h2s("127.0.0.1", mport, GR.TlsClientConfig.with_mtls_pem("localhost", ca_pem, cli_cert, cli_key), 5000)
         +mconn : Chan(H2.H2Msg) <- unwrap_conn("mTLS valid client", m_res)
@@ -175,12 +166,10 @@ def test_tls_and_mtls(+certs: String) -> IO(Unit):
         expect_outcome_list("mTLS bidi chat", mc, 42)
         GR.close(mconn)
 
-        # Missing client cert rejected
         no_cli : Result<&2, &2, GR.GStatus, Chan(H2.H2Msg)> <-
           GR.connect_h2s("127.0.0.1", mport, GR.TlsClientConfig.with_ca_pem("localhost", ca_pem), 5000)
         expect_mtls_rejected("mTLS missing client cert", no_cli)
 
-        # Untrusted client cert rejected
         bad_cli : Result<&2, &2, GR.GStatus, Chan(H2.H2Msg)> <-
           GR.connect_h2s("127.0.0.1", mport, GR.TlsClientConfig.with_mtls_pem("localhost", ca_pem, other_cert, other_key), 5000)
         expect_mtls_rejected("mTLS untrusted client cert", bad_cli)

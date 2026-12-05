@@ -51,8 +51,6 @@ def chat(ctx: GR.Context, input: IO(GR.Read<S.PB_demo_Value>), out: GR.Write<S.P
 def handle(call: GR.Call) -> IO(Unit):
   S.PB_demo_Echo.accept(S.PB_demo_Echo.Handlers{say, list_values, collect_values, chat}, call)
 
-# The client waits for its first reply before it sends the next request.
-# A server that buffers until half-close would deadlock here.
 def first_response(first: GR.Read<S.PB_demo_Value>, writer: GR.Write<S.PB_demo_Value>) -> IO(GR.Outcome(S.PB_demo_Value)):
   match first:
     case GR.Item{S.PB_demo_Value{1}, next}:
@@ -122,8 +120,6 @@ def fragments(opened: Maybe<&1, H2.SEv>, +conn: Chan(H2.H2Msg), +events: Chan(H2
   match opened:
     case Some{H2.SOpened{+sid}}:
       do IO<Unit>:
-        # A frame header spans two DATA chunks, and its payload shares a
-        # chunk with the next empty and nonempty protobuf messages.
         GR.Grpc.put(conn, sid, Wire.CData{[0, 0], False{}})
         GR.Grpc.put(conn, sid, Wire.CData{[0, 0, 2, 8, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2, 8, 30], True{}})
         e : Maybe<&1, H2.SEv> <- Chan.recv(H2.SEv, events)
@@ -159,8 +155,6 @@ def deadline(r: GR.Outcome(Unit)) -> IO(Unit):
     case Fail{GR.GStatus{4, _}}: IO.pure(Unit, Unit{})
     case _: IO.die(Unit, 1, "missing deadline status")
 
-# The handler waits for the client's acknowledgement before producing its
-# second value. Buffering on either side would keep the gate closed.
 def gated_list(gate: Chan(Unit), ctx: GR.Context, value: S.PB_demo_Value, output: GR.Write<S.PB_demo_Value>) -> IO(Unit):
   match output:
     case GR.FailedWrite{_}: IO.pure(Unit, Unit{})
@@ -481,21 +475,17 @@ def check_h2_closed_stream_rfc9113() -> IO(Unit):
   c4 = Wire.H2.opened(Wire.H2.open(c3, req_h, True{}))
   +t_c5 = Wire.H2.take(c4)
   +t_s3 = Wire.H2.take(Wire.H2.feed(take_c(t_s2), Wire.H2.take_bytes(t_c5)))
-  # Client locally resets stream 1 before seeing server's in-flight response.
   +t_c6 = Wire.H2.take(Wire.H2.reset(take_c(t_c5), 1, Wire.H2.cancel()))
-  # Server replies on stream 1 (populating HPACK dynamic table) and on stream 3 (reusing it).
   s4 = Wire.H2.send(take_c(t_s3), 1, Wire.CHead{[Hp.Header{":status", "200"}, Hp.Header{"x-shared-dyn", "dyn-value-42"}], False{}})
   s5 = Wire.H2.send(s4, 1, Wire.CData{[1, 2, 3, 4], False{}})
   s6 = Wire.H2.send(s5, 1, Wire.CHead{[Hp.Header{"grpc-status", "0"}], True{}})
   s7 = Wire.H2.send(s6, 3, Wire.CHead{[Hp.Header{":status", "200"}, Hp.Header{"x-shared-dyn", "dyn-value-42"}], True{}})
   +t_s7 = Wire.H2.take(s7)
-  # Append late WINDOW_UPDATE and RST_STREAM on already-reset stream 1.
   late_frames = Wire.H2.append_bytes(Wire.H2.take_bytes(t_s7),
     Wire.H2.append_bytes(Wire.H2.wu(1, 64), Wire.H2.frame(3, 0, 1, Wire.H2.be32(8, Nil{}))))
   +t_c7 = Wire.H2.take(Wire.H2.feed(take_c(t_c6), late_frames))
   +c7 = take_c(t_c7)
   +evs7 = Wire.H2.take_evs(t_c7)
-  # Truly idle stream 99 must still trigger connection PROTOCOL_ERROR.
   c8 = Wire.H2.feed(c7, Wire.H2.frame(1, 4, 99, [136]))
   ok = Bool.not(Wire.H2.over(c7))
     && Bool.not(has_fatal_ev(evs7))
@@ -828,7 +818,6 @@ def check_val(label: String, result: GR.Outcome(S.PB_demo_Value), +want: U32) ->
     case Fail{GR.GStatus{code, msg}}:
       IO.die(Unit, 1, label ++ ": unexpected RPC error " ++ U32.show(code) ++ " " ++ msg)
 
-# Stress test multiplexed concurrent deadline cancellations mixed with live RPCs on ONE shared HTTP/2 conn.
 def multiplex_deadline_stress(+conn: Chan(H2.H2Msg)) -> IO(Unit):
   do IO<Unit>:
     t1 : Chan(GR.Outcome(S.PB_demo_Value)) <- IO.fork(GR.Outcome(S.PB_demo_Value), S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{99}, 5))
@@ -867,7 +856,6 @@ def multiplex_deadline_stress(+conn: Chan(H2.H2Msg)) -> IO(Unit):
     check_val("stress ok2", g2, 102)
     check_val("stress ok3", g3, 103)
     check_val("stress ok4", g4, 104)
-    # Connection must remain completely healthy after all concurrent cancellations.
     follow_u : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{42}, 3000)
     check(follow_u)
     follow_s : GR.Outcome(List<&2, S.PB_demo_Value>) <- S.PB_demo_Echo.call.List(conn, S.PB_demo_Value{42}, 3000)
@@ -915,8 +903,6 @@ def roundtrip(+path: String) -> IO(Unit):
     check_status("server_deadline timeout", GR.Grpc.single(GR.Grpc.answer(server_deadline)), 4)
     after_timeout : Result<&2, &2, GR.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{42}, 3000)
     check(after_timeout)
-    # Client-cancelled deadline calls run directly on the shared HTTP/2 connection
-    # thanks to RFC 9113 s5.1 reset-stream tracking.
     slow_unary : Result<&2, &2, GR.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{99}, 50)
     check_outcome_status(S.PB_demo_Value, "slow_unary timeout", slow_unary, 4)
     after_slow : Result<&2, &2, GR.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{42}, 3000)
