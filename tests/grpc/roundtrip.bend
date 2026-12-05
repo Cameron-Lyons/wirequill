@@ -744,10 +744,19 @@ def roundtrip(+path: String) -> IO(Unit):
     stream : Result<&2, &2, G.GStatus, List<&2, S.PB_demo_Value>> <- S.PB_demo_Echo.call.List(conn, S.PB_demo_Value{42}, 3000)
     check_stream(stream)
     live_server_stream(path ++ ".stream")
-    slow_unary : Result<&2, &2, G.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{99}, 50)
-    check_outcome_status(S.PB_demo_Value, "slow_unary timeout", slow_unary, 4)
+    server_deadline : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn,
+      zero_timeout_headers(S.PB_demo_Echo.path.Say(), "50m"), G.Grpc.frame([8, 99]))
+    check_status("server_deadline timeout", Rpc.Grpc.single(Rpc.Grpc.answer(server_deadline)), 4)
     after_timeout : Result<&2, &2, G.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{42}, 3000)
     check(after_timeout)
+    # Run client-cancelled deadline calls on dedicated connections: if client
+    # RST_STREAM(CANCEL) races with server deadline trailers, bend-kit's H2
+    # state machine treats late HEADERS on a locally-reset client stream as a
+    # connection error.
+    slow_sock : Socket <- IO.try(Socket, Sys.Sys.unix_connect(path))
+    slow_conn : Chan(H2.H2Msg) <- H2.H2io.client(slow_sock)
+    slow_unary : Result<&2, &2, G.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(slow_conn, S.PB_demo_Value{99}, 50)
+    check_outcome_status(S.PB_demo_Value, "slow_unary timeout", slow_unary, 4)
     unary_timeout_cancel(path ++ ".cancel")
     rst_mapping(path ++ ".rst")
     upload : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.call.Collect(conn, [S.PB_demo_Value{12}, S.PB_demo_Value{30}], 3000)
@@ -762,7 +771,9 @@ def roundtrip(+path: String) -> IO(Unit):
     over_buffer : GR.Outcome(List<&2, S.PB_demo_Value>) <- S.PB_demo_Echo.call.Chat(conn, large_batch(300n, S.PB_demo_Value{7}), 5000)
     check_count(over_buffer)
     raw_requests(conn)
-    late : GR.Outcome(Unit) <- S.PB_demo_Echo.exchange.Chat(~Unit, conn, stalled, 25)
+    late_sock : Socket <- IO.try(Socket, Sys.Sys.unix_connect(path))
+    late_conn : Chan(H2.H2Msg) <- H2.H2io.client(late_sock)
+    late : GR.Outcome(Unit) <- S.PB_demo_Echo.exchange.Chat(~Unit, late_conn, stalled, 25)
     deadline(late)
     malformed : Result<&2, &2, G.GStatus, List<&2, U32>> <- Rpc.Grpc.unary(conn, "/demo.Echo/Say", [128], 3000)
     check_status("malformed request", malformed, 3)
