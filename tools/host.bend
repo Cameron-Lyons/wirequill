@@ -1,4 +1,3 @@
-# File and subprocess operations shared by the build and test entry points.
 import Base
 
 def non_empty(value: String, fallback: String) -> String:

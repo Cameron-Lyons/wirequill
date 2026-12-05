@@ -1,7 +1,6 @@
 import Base
 import ./runtime.bend as R
 
-# A missing field is distinct from a present field with an invalid payload.
 def optional(~A: Data, ~get: R.Value -> Maybe<&2, A>, v: Maybe<&2, R.Value>) -> Maybe<&2, Maybe<&2, A>>:
   match v:
     case None{}: Some{None{}}
@@ -111,8 +110,6 @@ def checked(ok: Bool) -> Maybe<&2, Unit>:
     case False{}: None{}
     case True{}: Some{Unit{}}
 
-# For message-valued oneof members, only the final uninterrupted run of the
-# active member merges. Unrelated fields and mismatched wire types are ignored.
 type Choice is Data:
   Choice{number: U32, fields: List<&2, R.Field>, discarded: List<&2, R.Field>}
 
@@ -131,8 +128,6 @@ def select_known(fs: List<&2, R.Field>, state: Choice) -> Choice:
       Choice{+i, acc, discarded} = state
       select_known(t, select_step(True{}, U32.is_eq(n, i), n, v, i, acc, discarded))
 
-# Schemas generated before indexed decoding supplied the member list at
-# selection time. They may share this module with newly generated schemas.
 type Member is Data:
   Member{number: U32, wire: U32}
 
@@ -152,19 +147,13 @@ def select(fs: List<&2, R.Field>, +members: List<&2, Member>, state: Choice) -> 
       Choice{+i, acc, discarded} = state
       select(t, members, select_step(belongs(members, n, v), U32.is_eq(n, i), n, v, i, acc, discarded))
 
-# Repeated numeric values may be packed. For strings, bytes, and messages
-# the ordinary wire type is already length-delimited.
 def repeated_wire(normal: U32, +wire: U32) -> Bool:
   U32.is_eq(wire, normal) || U32.is_eq(wire, 2)
 
-# The generated classifier assigns each declared field or oneof a numeric
-# bucket. Key zero collects unknowns in schemas generated with preserve_unknown.
-# Descend by low key bits so ordinary low field numbers need only a few nodes.
 type FieldIndex is Data:
   EmptyIndex{}
   FieldNode{here: List<&2, R.Field>, even: FieldIndex, odd: FieldIndex}
 
-# Each step shifts one bit out of a U32. The zero-fuel case has key zero.
 def even_key(key: U32) -> Bool:
   U32.is_zero(U32.and(key, 1))
 

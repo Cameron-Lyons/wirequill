@@ -65,8 +65,6 @@ def prepend_bytes(count: U32, +w: U32, rest: List<&2, U32>) -> List<&2, U32>:
 def prepend_word4(+w: U32, rest: List<&2, U32>) -> List<&2, U32>:
   (w .&. 255 : U32) <> ((w >> 8n) .&. 255 : U32) <> ((w >> 16n) .&. 255 : U32) <> (w >> 24n : U32) <> rest
 
-# Read backwards so prefixing each full 4-byte word directly builds wire order.
-# Bounded 4-level radix fuel covers up to 2^30 words (4 GiB) without U32.to_nat.
 def drain_words(f3: Nat, f2: Nat, f1: Nat, f0: Nat, done: Bool, index: U32,
   read: Array<U32> & U32, acc: List<&2, U32>) -> List<&2, U32>:
   match f3 f2 f1 f0:
@@ -105,7 +103,6 @@ def from_buffer(b: B.Bytes) -> List<&2, U32>:
       count = U32.add(U32.and(last, 3), 1)
       from_buffer_last(U32.is_zero(index), index, count, Array.get(U32, buf, index))
 
-# Scalar conversions are also used by the packed-field helpers.
 def from_scalar(v: P.Value) -> Value:
   match v:
     case P.Varint{P.Word64{h, l}}: Var{h, l}
@@ -114,8 +111,6 @@ def from_scalar(v: P.Value) -> Value:
     case P.Group{xs}: Invalid{}
     case P.Fixed32{w}: W32{w}
 
-# The upstream parser caps group depth at 100. The same bound keeps the
-# conversions total while preserving the contents of unknown legacy groups.
 def from_fields_go(+depth: Nat, xs: List<&1, P.Field>, acc: List<&2, Field>) -> List<&2, Field>:
   match depth xs:
     case _ Nil{}: List.reverse(&2, Field, acc)
@@ -254,7 +249,6 @@ def read_occurrence_tag(pair: Value & U32, +kind: U32, acc: List<&2, Value>) -> 
   (v, tag) = pair
   read_occurrence_kind(U32.is_eq(kind, tag), kind, v, acc)
 
-# A repeated numeric field accepts interleaved packed and unpacked occurrences.
 def read_occurrence_into(same: Bool, kind: U32, v: Value, acc: List<&2, Value>) -> Maybe<&2, List<&2, Value>>:
   match same:
     case False{}: Some{acc}
@@ -300,9 +294,6 @@ def packed(r: Maybe<&1, List<&1, P.Value>>) -> Value:
 def pack(kind: U32, values: List<&2, Value>) -> Value:
   packed(to_packed_go(values, kind, Some{Nil{}}))
 
-# A singular embedded message merges occurrences, equivalent to decoding their
-# concatenated contents. Validate each boundary first so that a truncated
-# occurrence cannot consume bytes from the following occurrence.
 def valid_message(r: Result<&2, &1, P.Error, List<&1, P.Field>>) -> Bool:
   match r:
     case Fail{e}: False{}
@@ -381,8 +372,6 @@ def get_string(v: Value) -> Maybe<&2, String>:
     case Blob{+xs}: read_string_checked(checked_len_go(xs, 0, True{}), xs)
     case _: None{}
 
-# Strings must be valid UTF-8 even if another singular occurrence overwrites
-# them. The ordinary typed getter will validate the final occurrence.
 def replace_string(prev: Maybe<&2, Value>, next: Value) -> Maybe<&2, Value>:
   match prev:
     case None{}: Some{next}
@@ -414,7 +403,6 @@ def string_value(r: Result<&2, &1, P.Error, P.Value>) -> Value:
 def put_string(s: String) -> Value:
   string_value(P.from_string(s))
 
-# Protobuf's 32-bit scalar conversions truncate varints to their low 32 bits.
 def get_uint32(v: Value) -> Maybe<&2, U32>:
   match v:
     case Var{h, l}: Some{l}
@@ -506,7 +494,6 @@ def get_float(v: Value) -> Maybe<&2, F32>:
 def put_float(f: F32) -> Value:
   W32{F32.bits(f)}
 
-# Doubles preserve all IEEE-754 payload bits, including signed zero and NaNs.
 def get_double(v: Value) -> Maybe<&2, Word64>:
   get_fixed64(v)
 

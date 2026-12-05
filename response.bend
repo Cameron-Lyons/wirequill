@@ -47,8 +47,6 @@ def name_header_pair(pair: List<&2, U32> & U32) -> List<&2, U32>:
   (bytes, length) = pair
   List.append(&2, U32, length_prefix(10, length), bytes)
 
-# Generated filenames are ASCII. An omitted name appends this record to the
-# preceding file in the protoc response.
 def name_header(name: String) -> List<&2, U32>:
   match name:
     case "": Nil{}
@@ -85,7 +83,6 @@ def batch(full: Bool, f: File, name: String, parts: List<&2, String>, size: U32,
         next : File <- chunk(f, name, joined(parts), size)
         more(next, "", Nil{}, 0)
 
-# Render declarations on demand and batch them to amortize pipe writes.
 def chunks(xs: List<(Unit -> String)>, f: File, name: String, parts: List<&2, String>, size: U32) -> IO(File):
   match xs:
     case Nil{}: flush(f, name, parts, size)
