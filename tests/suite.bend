@@ -353,11 +353,15 @@ def run_grpc_roundtrip(+bend: String, +protoc: String, +work: String, +fixtures:
 
 def run_grpc_v1(+bend: String, +protoc: String, +work: String, +fixtures: String) -> IO(Unit):
   +grpc_v1 = work ++ "/grpc-v1"
+  +grpc_v1_codec = work ++ "/grpc-v1-codec"
   +certs = work ++ "/certs"
   do IO<Unit>:
-    generate(protoc, "wirequill", fixtures, grpc_v1, ["echo.proto", "blob.proto"])
+    generate(protoc, "wirequill", fixtures, grpc_v1, ["echo.proto"])
     generate_tls_certs(certs)
-    generated_test_with(bend, "tests/grpc/transport_v1.bend", "transport_v1.bend", grpc_v1, work ++ "/transport-v1-test", [certs, work], 90000)
+    generated_test_with(bend, "tests/grpc/transport_v1.bend", "transport_v1.bend", grpc_v1, work ++ "/transport-v1-test", [certs], 90000)
+    generated_test_with(bend, "tests/grpc/transport_v1_lifecycle.bend", "transport_v1_lifecycle.bend", grpc_v1, work ++ "/transport-v1-lifecycle-test", [work], 90000)
+    generate(protoc, "wirequill", fixtures, grpc_v1_codec, ["blob.proto"])
+    generated_test_with(bend, "tests/grpc/transport_v1_codec.bend", "transport_v1_codec.bend", grpc_v1_codec, work ++ "/transport-v1-codec-test", Nil{}, 90000)
 
 def suite(+work: String) -> IO(Unit):
   +fixtures = work ++ "/fixtures"
@@ -366,7 +370,7 @@ def suite(+work: String) -> IO(Unit):
     +protoc : String <- Host.tool("PROTOC", "protoc")
     Host.command("mkdir", [
       fixtures, work ++ "/messages", work ++ "/types", work ++ "/struct", work ++ "/json",
-      work ++ "/recursive", work ++ "/grpc", work ++ "/grpc-v1", work ++ "/certs",
+      work ++ "/recursive", work ++ "/grpc", work ++ "/grpc-v1", work ++ "/grpc-v1-codec", work ++ "/certs",
       work ++ "/rpc-repeat", work ++ "/errors", work ++ "/compat", work ++ "/large",
       work ++ "/pkg-msg", work ++ "/pkg-rpc"
     ])
