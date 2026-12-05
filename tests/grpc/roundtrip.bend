@@ -93,15 +93,19 @@ def denied(result: Result<&2, &2, G.GStatus, S.PB_demo_Value>) -> IO(Unit):
     case Fail{G.GStatus{7, "denied"}}: IO.pure(Unit, Unit{})
     case _: IO.die(Unit, 1, "application status lost in transit")
 
-def status_matches(ok: Bool) -> IO(Unit):
+def expect_ok(ok: Bool, msg: String) -> IO(Unit):
   match ok:
     case True{}: IO.pure(Unit, Unit{})
-    case False{}: IO.die(Unit, 1, "wrong RPC status")
+    case False{}: IO.die(Unit, 1, msg)
 
-def check_status(result: Result<&2, &2, G.GStatus, List<&2, U32>>, expected: U32) -> IO(Unit):
+def check_code(label: String, +got: U32, +expected: U32, msg: String) -> IO(Unit):
+  expect_ok(U32.is_eq(got, expected),
+    label ++ ": expected RPC status " ++ U32.show(expected) ++ ", got " ++ U32.show(got) ++ " (" ++ msg ++ ")")
+
+def check_status(label: String, result: Result<&2, &2, G.GStatus, List<&2, U32>>, expected: U32) -> IO(Unit):
   match result:
-    case Fail{G.GStatus{code, _}}: status_matches(U32.is_eq(code, expected))
-    case Done{_}: IO.die(Unit, 1, "expected RPC error")
+    case Fail{G.GStatus{code, msg}}: check_code(label, code, expected, msg)
+    case Done{_}: IO.die(Unit, 1, label ++ ": expected RPC error " ++ U32.show(expected))
 
 def large_batch(n: Nat, +value: S.PB_demo_Value) -> List<&2, S.PB_demo_Value>:
   match n:
@@ -110,8 +114,11 @@ def large_batch(n: Nat, +value: S.PB_demo_Value) -> List<&2, S.PB_demo_Value>:
 
 def check_count(r: GR.Outcome(List<&2, S.PB_demo_Value>)) -> IO(Unit):
   match r:
-    case Done{vs}: status_matches(Nat.is_eq(List.length(&2, S.PB_demo_Value, vs), 300n))
-    case Fail{_}: IO.die(Unit, 1, "batch failed while requests and replies were in flight")
+    case Done{vs}:
+      +n = List.length(&2, S.PB_demo_Value, vs)
+      expect_ok(Nat.is_eq(n, 300n), "over_buffer: expected 300 replies, got " ++ Nat.show(n))
+    case Fail{G.GStatus{code, msg}}:
+      IO.die(Unit, 1, "batch failed while requests and replies were in flight: " ++ U32.show(code) ++ " " ++ msg)
 
 def fragments(opened: Maybe<&1, H2.SEv>, +conn: Chan(H2.H2Msg), +events: Chan(H2.SEv)) -> IO(Unit):
   match opened:
@@ -137,12 +144,12 @@ def raw_requests(+conn: Chan(H2.H2Msg)) -> IO(Unit):
     fragments(e, conn, events)
     extra : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn, G.Grpc.call_headers(S.PB_demo_Echo.path.Say(), 3000),
       G.Grpc.frames([[], []]))
-    check_status(Rpc.Grpc.single(Rpc.Grpc.answer(extra)), 3)
+    check_status("raw_requests extra", Rpc.Grpc.single(Rpc.Grpc.answer(extra)), 3)
     invalid : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn, G.Grpc.call_headers(S.PB_demo_Echo.path.Collect(), 3000),
       G.Grpc.frames([[], [128]]))
-    check_status(Rpc.Grpc.single(Rpc.Grpc.answer(invalid)), 3)
+    check_status("raw_requests invalid", Rpc.Grpc.single(Rpc.Grpc.answer(invalid)), 3)
     short : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn, G.Grpc.call_headers(S.PB_demo_Echo.path.Collect(), 3000), [0, 0])
-    check_status(Rpc.Grpc.single(Rpc.Grpc.answer(short)), 13)
+    check_status("raw_requests short", Rpc.Grpc.single(Rpc.Grpc.answer(short)), 13)
 
 def stalled(out: GR.Write<S.PB_demo_Value>, input: IO(GR.Read<S.PB_demo_Value>)) -> IO(GR.Outcome(Unit)):
   do IO<GR.Outcome(Unit)>:
@@ -196,10 +203,10 @@ def live_server_stream(+path: String) -> IO(Unit):
       input => IO.bind(GR.Read<S.PB_demo_Value>, GR.Outcome(S.PB_demo_Value), input, first => acknowledge(first, gate)), 3000)
     check(r)
 
-def check_outcome_status(-A: Data, result: Result<&2, &2, G.GStatus, A>, expected: U32) -> IO(Unit):
+def check_outcome_status(-A: Data, label: String, result: Result<&2, &2, G.GStatus, A>, expected: U32) -> IO(Unit):
   match result:
-    case Fail{G.GStatus{code, _}}: status_matches(U32.is_eq(code, expected))
-    case Done{_}: IO.die(Unit, 1, "expected RPC error")
+    case Fail{G.GStatus{code, msg}}: check_code(label, code, expected, msg)
+    case Done{_}: IO.die(Unit, 1, label ++ ": expected RPC error " ++ U32.show(expected))
 
 def check_rst_table() -> IO(Unit):
   ok = U32.is_eq(GR.rst_code(0), 13)
@@ -217,7 +224,7 @@ def check_rst_table() -> IO(Unit):
     && U32.is_eq(GR.rst_code(12), 7)
     && U32.is_eq(GR.rst_code(13), 14)
     && U32.is_eq(GR.rst_code(99), 14)
-  status_matches(ok)
+  expect_ok(ok, "rst_code mapping table mismatch")
 
 def is_no_deadline(d: GR.Deadline) -> Bool:
   match d:
@@ -245,7 +252,7 @@ def check_deadline_parser() -> IO(Unit):
     && is_expired(GR.parse_deadline(Some{"0n"}))
     && is_limit(GR.parse_deadline(Some{"1n"}), 1)
     && is_limit(GR.parse_deadline(Some{"250m"}), 250)
-  status_matches(ok)
+  expect_ok(ok, "parse_deadline mismatch")
 
 def zero_timeout_headers(path: String, timeout: String) -> List<&2, Http.Header>:
   List.append(&2, Http.Header, G.Grpc.call_headers(path, 0), [Http.Header{"grpc-timeout", timeout}])
@@ -343,9 +350,22 @@ def unary_timeout_cancel(+path: String) -> IO(Unit):
     socket : Socket <- IO.try(Socket, Sys.Sys.unix_connect(path))
     conn : Chan(H2.H2Msg) <- H2.H2io.client(socket)
     timed_out : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{99}, 50)
-    check_outcome_status(S.PB_demo_Value, timed_out, 4)
+    check_outcome_status(S.PB_demo_Value, "unary_timeout_cancel", timed_out, 4)
     observed : Maybe<&1, Maybe<&1, Bool>> <- IO.within(Maybe<&1, Bool>, 2000, Chan.recv(Bool, report))
     check_cancel_signal(observed)
+
+def drain_until_end(fuel: Nat, ev: Maybe<&1, H2.SEv>, +events: Chan(H2.SEv)) -> IO(Unit):
+  match fuel ev:
+    case 0n _: IO.pure(Unit, Unit{})
+    case _ None{}: IO.pure(Unit, Unit{})
+    case _ Some{H2.SGone{_}}: IO.pure(Unit, Unit{})
+    case _ Some{H2.SGot{Wire.EvHeaders{_, _, True{}}}}: IO.pure(Unit, Unit{})
+    case _ Some{H2.SGot{Wire.EvData{_, _, True{}}}}: IO.pure(Unit, Unit{})
+    case _ Some{H2.SGot{Wire.EvRst{_, _}}}: IO.pure(Unit, Unit{})
+    case 1n+f _:
+      do IO<Unit>:
+        next : Maybe<&1, H2.SEv> <- Chan.recv(H2.SEv, events)
+        drain_until_end(f, next, events)
 
 def reset_one(req: Maybe<&1, H2.H2Req>, code: U32) -> IO(Unit):
   match req:
@@ -353,6 +373,7 @@ def reset_one(req: Maybe<&1, H2.H2Req>, code: U32) -> IO(Unit):
     case Some{H2.H2Req{sid, +events, conn}}:
       do IO<Unit>:
         first : Maybe<&1, H2.SEv> <- Chan.recv(H2.SEv, events)
+        drain_until_end(64n, first, events)
         sent : Result<&1, &1, H2.H2Msg, Unit> <- Chan.send(H2.H2Msg, conn, H2.MReset{sid, code})
         Chan.close(H2.SEv, events)
 
@@ -374,15 +395,15 @@ def rst_mapping(+path: String) -> IO(Unit):
     socket : Socket <- IO.try(Socket, Sys.Sys.unix_connect(path))
     +conn : Chan(H2.H2Msg) <- H2.H2io.client(socket)
     r_cancel : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{1}, 3000)
-    check_outcome_status(S.PB_demo_Value, r_cancel, 1)
+    check_outcome_status(S.PB_demo_Value, "rst_mapping CANCEL", r_cancel, 1)
     r_calm : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{1}, 3000)
-    check_outcome_status(S.PB_demo_Value, r_calm, 8)
+    check_outcome_status(S.PB_demo_Value, "rst_mapping ENHANCE_YOUR_CALM", r_calm, 8)
     r_sec : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{1}, 3000)
-    check_outcome_status(S.PB_demo_Value, r_sec, 7)
+    check_outcome_status(S.PB_demo_Value, "rst_mapping INADEQUATE_SECURITY", r_sec, 7)
     r_int : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{1}, 3000)
-    check_outcome_status(S.PB_demo_Value, r_int, 13)
+    check_outcome_status(S.PB_demo_Value, "rst_mapping INTERNAL_ERROR", r_int, 13)
     r_refused : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{1}, 3000)
-    check_outcome_status(S.PB_demo_Value, r_refused, 14)
+    check_outcome_status(S.PB_demo_Value, "rst_mapping REFUSED_STREAM", r_refused, 14)
 
 def maybe_str_eq(got: Maybe<&2, String>, expected: String) -> Bool:
   match got:
@@ -437,7 +458,7 @@ def check_header_validation() -> IO(Unit):
     && maybe_str_eq(GR.resolve_authority(""), "localhost")
     && maybe_str_eq(GR.resolve_authority("svc.local:9000"), "svc.local:9000")
     && Maybe.is_none(&2, String, GR.resolve_authority("bad/host"))
-  status_matches(ok)
+  expect_ok(ok, "header/authority validation mismatch")
 
 def meta_say(ctx: GR.Context, value: S.PB_demo_Value) -> IO(GR.ServerReply<S.PB_demo_Value>):
   match value:
@@ -531,7 +552,7 @@ def check_meta_unary(r: GR.ResponseOutcome(S.PB_demo_Value), want_val: U32, want
         && maybe_str_eq(GR.ResponseMeta.header(meta, "x-echo-req"), want_req)
         && maybe_str_eq(GR.ResponseMeta.trailer(meta, "x-echo-tags"), want_tags)
         && maybe_str_eq(GR.ResponseMeta.trailer(meta, "x-done"), "ok")
-      status_matches(ok)
+      expect_ok(ok, "meta unary metadata mismatch")
     case Fail{GR.CallError{G.GStatus{code, msg}, _}}:
       IO.die(Unit, 1, "meta unary RPC failed: " ++ U32.show(code) ++ " " ++ msg)
 
@@ -547,19 +568,19 @@ def check_meta_err(r: GR.ResponseOutcome(S.PB_demo_Value), want_code: U32, want_
         && String.eq(msg, want_msg)
         && maybe_str_eq(GR.ResponseMeta.header(meta, "x-err-init"), init_val)
         && maybe_str_eq(GR.ResponseMeta.trailer(meta, want_trail), want_trail_val)
-      status_matches(ok)
+      expect_ok(ok, "meta error with initial headers mismatch")
     case Fail{GR.CallError{G.GStatus{code, msg}, +meta}} None{}:
       ok = U32.is_eq(code, want_code)
         && String.eq(msg, want_msg)
         && has_no_headers(meta)
         && maybe_str_eq(GR.ResponseMeta.trailer(meta, want_trail), want_trail_val)
-      status_matches(ok)
+      expect_ok(ok, "meta trailers-only error mismatch")
     case _ _: IO.die(Unit, 1, "expected metadata error response")
 
-def check_meta_err_code(-A: Data, r: GR.ResponseOutcome(A), expected: U32) -> IO(Unit):
+def check_meta_err_code(-A: Data, label: String, r: GR.ResponseOutcome(A), expected: U32) -> IO(Unit):
   match r:
-    case Fail{GR.CallError{G.GStatus{code, _}, _}}: status_matches(U32.is_eq(code, expected))
-    case Done{_}: IO.die(Unit, 1, "expected metadata RPC error")
+    case Fail{GR.CallError{G.GStatus{code, msg}, _}}: check_code(label, code, expected, msg)
+    case Done{_}: IO.die(Unit, 1, label ++ ": expected metadata RPC error " ++ U32.show(expected))
 
 def check_meta_list(r: GR.ResponseOutcome(List<&2, S.PB_demo_Value>), want_auth: String, want_req: String) -> IO(Unit):
   match r:
@@ -567,7 +588,7 @@ def check_meta_list(r: GR.ResponseOutcome(List<&2, S.PB_demo_Value>), want_auth:
       ok = maybe_str_eq(GR.ResponseMeta.header(meta, "x-stream-auth"), want_auth)
         && maybe_str_eq(GR.ResponseMeta.header(meta, "x-stream-req"), want_req)
         && maybe_str_eq(GR.ResponseMeta.trailer(meta, "x-stream-count"), "2")
-      status_matches(ok)
+      expect_ok(ok, "meta server-stream metadata mismatch")
     case _: IO.die(Unit, 1, "meta server-stream response mismatch")
 
 def consume_stream_meta_end(end_ev: GR.MetaRead<S.PB_demo_Value>, first_ok: Bool) -> GR.ResponseOutcome(S.PB_demo_Value):
@@ -601,7 +622,7 @@ def check_stream_meta_res(r: GR.ResponseOutcome(S.PB_demo_Value)) -> IO(Unit):
     case Done{GR.CallResult{S.PB_demo_Value{42}, +meta}}:
       ok = maybe_str_eq(GR.ResponseMeta.header(meta, "x-stream-auth"), "stream.local:9000")
         && maybe_str_eq(GR.ResponseMeta.trailer(meta, "x-stream-count"), "2")
-      status_matches(ok)
+      expect_ok(ok, "stream_with_options metadata mismatch")
     case _: IO.die(Unit, 1, "stream_with_options response mismatch")
 
 def check_collect_meta(r: GR.ResponseOutcome(S.PB_demo_Value)) -> IO(Unit):
@@ -609,7 +630,7 @@ def check_collect_meta(r: GR.ResponseOutcome(S.PB_demo_Value)) -> IO(Unit):
     case Done{GR.CallResult{S.PB_demo_Value{42}, +meta}}:
       ok = maybe_str_eq(GR.ResponseMeta.header(meta, "x-collect-auth"), "collect.local:9000")
         && maybe_str_eq(GR.ResponseMeta.trailer(meta, "x-collect-req"), "col-1")
-      status_matches(ok)
+      expect_ok(ok, "meta client-stream metadata mismatch")
     case _: IO.die(Unit, 1, "meta client-stream response mismatch")
 
 def check_chat_meta(r: GR.ResponseOutcome(List<&2, S.PB_demo_Value>)) -> IO(Unit):
@@ -617,7 +638,7 @@ def check_chat_meta(r: GR.ResponseOutcome(List<&2, S.PB_demo_Value>)) -> IO(Unit
     case Done{GR.CallResult{[S.PB_demo_Value{1}, S.PB_demo_Value{42}], +meta}}:
       ok = maybe_str_eq(GR.ResponseMeta.header(meta, "x-chat-auth"), "chat.local:9000")
         && maybe_str_eq(GR.ResponseMeta.trailer(meta, "x-chat-req"), "chat-1")
-      status_matches(ok)
+      expect_ok(ok, "meta bidi-stream metadata mismatch")
     case _: IO.die(Unit, 1, "meta bidi-stream response mismatch")
 
 def meta_chat_second(ok_h: Bool, hs: List<&2, Http.Header>, next: Unit -> IO(GR.MetaRead<S.PB_demo_Value>),
@@ -647,7 +668,7 @@ def check_chat_duplex_meta(r: GR.ResponseOutcome(S.PB_demo_Value)) -> IO(Unit):
     case Done{GR.CallResult{S.PB_demo_Value{42}, +meta}}:
       ok = maybe_str_eq(GR.ResponseMeta.header(meta, "x-chat-auth"), "chat.local:9000")
         && maybe_str_eq(GR.ResponseMeta.trailer(meta, "x-chat-req"), "chat-2")
-      status_matches(ok)
+      expect_ok(ok, "exchange_with_options metadata mismatch")
     case _: IO.die(Unit, 1, "exchange_with_options response mismatch")
 
 def meta_roundtrip(+path: String) -> IO(Unit):
@@ -671,17 +692,17 @@ def meta_roundtrip(+path: String) -> IO(Unit):
     r_to : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{14}, GR.CallOptions.default(3000))
     check_meta_err(r_to, 5, "not found", None{}, "x-trailers-only", "yes")
     r_bad_sh : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{15}, GR.CallOptions.default(3000))
-    check_meta_err_code(S.PB_demo_Value, r_bad_sh, 13)
+    check_meta_err_code(S.PB_demo_Value, "meta bad server header", r_bad_sh, 13)
     r_bad_st : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{16}, GR.CallOptions.default(3000))
-    check_meta_err_code(S.PB_demo_Value, r_bad_st, 13)
+    check_meta_err_code(S.PB_demo_Value, "meta bad server trailer", r_bad_st, 13)
     r_bad_auth : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{1}, GR.CallOptions{"bad/auth", Nil{}, 3000})
-    check_meta_err_code(S.PB_demo_Value, r_bad_auth, 3)
+    check_meta_err_code(S.PB_demo_Value, "meta bad authority", r_bad_auth, 3)
     r_bad_pseudo : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{1}, GR.CallOptions{"localhost", [Http.Header{":path", "/evil"}], 3000})
-    check_meta_err_code(S.PB_demo_Value, r_bad_pseudo, 3)
+    check_meta_err_code(S.PB_demo_Value, "meta bad pseudo-header", r_bad_pseudo, 3)
     r_bad_crlf : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{1}, GR.CallOptions{"localhost", [Http.Header{"x-req", "a\r\nb"}], 3000})
-    check_meta_err_code(S.PB_demo_Value, r_bad_crlf, 3)
+    check_meta_err_code(S.PB_demo_Value, "meta bad crlf header", r_bad_crlf, 3)
     r_bad_res : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{1}, GR.CallOptions{"localhost", [Http.Header{"grpc-status", "0"}], 3000})
-    check_meta_err_code(S.PB_demo_Value, r_bad_res, 3)
+    check_meta_err_code(S.PB_demo_Value, "meta reserved header", r_bad_res, 3)
     r_list : GR.ResponseOutcome(List<&2, S.PB_demo_Value>) <- S.PB_demo_Echo.call_with_options.List(conn, S.PB_demo_Value{42},
       GR.CallOptions{"stream.local:9000", [Http.Header{"x-req-id", "ls-1"}], 3000})
     check_meta_list(r_list, "stream.local:9000", "ls-1")
@@ -714,17 +735,17 @@ def roundtrip(+path: String) -> IO(Unit):
     check(no_deadline)
     zero_m : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn,
       zero_timeout_headers(S.PB_demo_Echo.path.Say(), "0m"), G.Grpc.frame([8, 42]))
-    check_status(Rpc.Grpc.single(Rpc.Grpc.answer(zero_m)), 4)
+    check_status("zero_m timeout", Rpc.Grpc.single(Rpc.Grpc.answer(zero_m)), 4)
     zero_s : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn,
       zero_timeout_headers(S.PB_demo_Echo.path.Say(), "0S"), G.Grpc.frame([8, 42]))
-    check_status(Rpc.Grpc.single(Rpc.Grpc.answer(zero_s)), 4)
+    check_status("zero_s timeout", Rpc.Grpc.single(Rpc.Grpc.answer(zero_s)), 4)
     rejection : Result<&2, &2, G.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{13}, 3000)
     denied(rejection)
     stream : Result<&2, &2, G.GStatus, List<&2, S.PB_demo_Value>> <- S.PB_demo_Echo.call.List(conn, S.PB_demo_Value{42}, 3000)
     check_stream(stream)
     live_server_stream(path ++ ".stream")
     slow_unary : Result<&2, &2, G.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{99}, 50)
-    check_outcome_status(S.PB_demo_Value, slow_unary, 4)
+    check_outcome_status(S.PB_demo_Value, "slow_unary timeout", slow_unary, 4)
     after_timeout : Result<&2, &2, G.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{42}, 3000)
     check(after_timeout)
     unary_timeout_cancel(path ++ ".cancel")
@@ -744,9 +765,9 @@ def roundtrip(+path: String) -> IO(Unit):
     late : GR.Outcome(Unit) <- S.PB_demo_Echo.exchange.Chat(~Unit, conn, stalled, 25)
     deadline(late)
     malformed : Result<&2, &2, G.GStatus, List<&2, U32>> <- Rpc.Grpc.unary(conn, "/demo.Echo/Say", [128], 3000)
-    check_status(malformed, 3)
+    check_status("malformed request", malformed, 3)
     missing : Result<&2, &2, G.GStatus, List<&2, U32>> <- Rpc.Grpc.unary(conn, "/demo.Echo/Missing", [], 3000)
-    check_status(missing, 12)
+    check_status("missing method", missing, 12)
     IO.print("gRPC round trip passed")
     IO.exit(0)
 
