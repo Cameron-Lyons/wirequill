@@ -82,13 +82,13 @@ def check_cli_ok(+expected: String, exact: Bool, status: U32 & (String & String)
 def check_cli() -> IO(Unit):
   do IO<Unit>:
     v1 : U32 & (String & String) <- Host.run("build/wirequill", ["--version"], "", 10000)
-    check_cli_ok("wirequill 0.1.0\n", True{}, v1)
+    check_cli_ok("wirequill 0.2.0\n", True{}, v1)
     v2 : U32 & (String & String) <- Host.run("build/wirequill", ["-V"], "", 10000)
-    check_cli_ok("wirequill 0.1.0\n", True{}, v2)
+    check_cli_ok("wirequill 0.2.0\n", True{}, v2)
     h1 : U32 & (String & String) <- Host.run("build/wirequill", ["--help"], "", 10000)
     check_cli_ok("protoc", False{}, h1)
     h2 : U32 & (String & String) <- Host.run("build/wirequill", ["-h"], "", 10000)
-    check_cli_ok("--version", False{}, h2)
+    check_cli_ok("runtime_package=PKG", False{}, h2)
     bad1 : U32 & (String & String) <- Host.run("build/wirequill", ["--unknown"], "", 10000)
     check_failure("Unknown argument: --unknown", bad1)
     bad2 : U32 & (String & String) <- Host.run("build/wirequill", ["--version", "extra"], "", 10000)
@@ -131,7 +131,37 @@ def negative(+protoc: String, +fixtures: String, +dir: String) -> IO(Unit):
     reject_option(protoc, include, dest, "module=../escape", "single identifier")
     reject_option(protoc, include, dest, "module=Runtime", "support file")
     reject_option(protoc, include, dest, "module=a,module=b", "Duplicate generator parameter")
+    reject_option(protoc, include, dest, "runtime_package=", "runtime_package must be")
+    reject_option(protoc, include, dest, "runtime_package=bad@0.2.0", "runtime_package must be")
+    reject_option(protoc, include, dest, "runtime_package=0xZZZ", "runtime_package must be")
+    reject_option(protoc, include, dest, "runtime_package=a@0.1.0.0,runtime_package=b@0.1.0.0", "Duplicate generator parameter: runtime_package")
     absent(dir ++ "/schema.bend")
+
+def check_runtime_package(+protoc: String, +fixtures: String, +msg_dir: String, +rpc_dir: String) -> IO(Unit):
+  +plugin : String = "--plugin=build/protoc-gen-wirequill"
+  +include = "-I" ++ fixtures
+  +pkg : String = "cameron-lyons-wirequill@0.2.0.0"
+  +hash_pkg : String = "0xc8d18670ba37041507e7f53cc7972ec6"
+  do IO<Unit>:
+    Host.command(protoc, [plugin, include, "--wirequill_out=" ++ msg_dir, "--wirequill_opt=runtime_package=" ++ pkg, "fixture.proto"])
+    absent(msg_dir ++ "/runtime.bend")
+    absent(msg_dir ++ "/message_values.bend")
+    absent(msg_dir ++ "/grpc_runtime.bend")
+    +msg_src : String <- Host.read_text(msg_dir ++ "/schema.bend")
+    require(String.contains(msg_src, "import " ++ pkg ++ "/runtime.bend as R\n"), "Missing package runtime import")
+    require(String.contains(msg_src, "import " ++ pkg ++ "/message_values.bend as V\n"), "Missing package message_values import")
+    require(Bool.not(String.contains(msg_src, "import ./runtime.bend")), "Unexpected relative runtime import")
+    require(Bool.not(String.contains(msg_src, "grpc_runtime.bend")), "Unexpected grpc_runtime import in message-only schema")
+    Host.command(protoc, [plugin, include, "--wirequill_out=" ++ rpc_dir,
+      "--wirequill_opt=module=rpc_pkg,runtime_package=" ++ hash_pkg, "echo.proto"])
+    absent(rpc_dir ++ "/runtime.bend")
+    absent(rpc_dir ++ "/message_values.bend")
+    absent(rpc_dir ++ "/grpc_runtime.bend")
+    +rpc_src : String <- Host.read_text(rpc_dir ++ "/rpc_pkg.bend")
+    require(String.contains(rpc_src, "import " ++ hash_pkg ++ "/runtime.bend as R\n"), "Missing hash package runtime import")
+    require(String.contains(rpc_src, "import " ++ hash_pkg ++ "/message_values.bend as V\n"), "Missing hash package message_values import")
+    require(String.contains(rpc_src, "import " ++ hash_pkg ++ "/grpc_runtime.bend as GR\n"), "Missing hash package grpc_runtime import")
+    require(Bool.not(String.contains(rpc_src, "import ./grpc_runtime.bend")), "Unexpected relative grpc_runtime import")
 
 # Force the schema across multiple CodeGeneratorResponse.File records, then
 # import definitions from opposite ends of the reconstructed module.
@@ -211,12 +241,15 @@ def suite(+work: String) -> IO(Unit):
   +compat = work ++ "/compat"
   +large = work ++ "/large"
   +errors = work ++ "/errors"
+  +pkg_msg = work ++ "/pkg-msg"
+  +pkg_rpc = work ++ "/pkg-rpc"
   do IO<Unit>:
     +bend : String <- Host.tool("BEND", "bend")
     +protoc : String <- Host.tool("PROTOC", "protoc")
-    Host.command("mkdir", [fixtures, work ++ "/messages", work ++ "/types", work ++ "/struct", tree, grpc, again, errors, compat, large])
+    Host.command("mkdir", [fixtures, work ++ "/messages", work ++ "/types", work ++ "/struct", tree, grpc, again, errors, compat, large, pkg_msg, pkg_rpc])
     Fixtures.write(fixtures)
     check_cli()
+    Host.command(bend, ["tests/options.bend"])
     Host.command(bend, ["tests/descriptors.bend"])
     Host.command(bend, ["tests/runtime.bend", "-o", work ++ "/runtime-test"])
     Host.command(work ++ "/runtime-test", Nil{})
@@ -231,6 +264,7 @@ def suite(+work: String) -> IO(Unit):
     compatibility(bend, protoc, fixtures, compat, work ++ "/compat-test")
     check_chunks(bend, protoc, fixtures, compat)
     check_large_request(bend, protoc, work, fixtures, large)
+    check_runtime_package(protoc, fixtures, pkg_msg, pkg_rpc)
     negative(protoc, fixtures, errors)
     IO.print("Protobuf interoperability, gRPC transport, and plugin error tests passed.")
 

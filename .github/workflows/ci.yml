@@ -16,9 +16,9 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify Wirequill
+    name: Verify Wirequill (linux-x86_64)
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       CC: clang-23
       BEND_NO_TELEMETRY: '1'
@@ -27,7 +27,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Clang from LLVM's stable 23 channel
+      - name: Install Clang 23 and Python venv
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSL --retry 3 -o llvm.asc https://apt.llvm.org/llvm-snapshot.gpg.key
@@ -36,7 +36,7 @@ jobs:
           echo 'deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/resolute/ llvm-toolchain-resolute-23 main' \
             | sudo tee /etc/apt/sources.list.d/llvm-23.list > /dev/null
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get install -y --no-install-recommends clang-23
+          sudo apt-get install -y --no-install-recommends clang-23 python3-venv
           "$CC" --version
 
       - name: Install pinned compilers
@@ -51,6 +51,50 @@ jobs:
           curl -fsSL --retry 3 -o bend.tar.gz "https://github.com/bendlang/bend/releases/download/v${BEND_VERSION}/bend-${BEND_VERSION}-linux-x64.tar.gz"
           curl -fsSL --retry 3 -o protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip"
           printf '%s  %s\n' "$BEND_SHA256" bend.tar.gz "$PROTOC_SHA256" protoc.zip | sha256sum --check --strict
+          tar -xzf bend.tar.gz
+          unzip -q protoc.zip -d protoc
+          printf '%s\n' "$PWD/bend/bin" "$PWD/protoc/bin" >> "$GITHUB_PATH"
+
+      - name: Build, check and test
+        env:
+          BEND_HOME: ${{ runner.temp }}/bend
+        run: bend test.bend
+
+      - name: External gRPC interop test (Python grpcio)
+        shell: bash
+        env:
+          BEND_HOME: ${{ runner.temp }}/bend
+        run: |
+          set -euo pipefail
+          python3 -m venv "${RUNNER_TEMP}/grpc-venv"
+          "${RUNNER_TEMP}/grpc-venv/bin/pip" install --quiet grpcio grpcio-tools
+          "${RUNNER_TEMP}/grpc-venv/bin/python" tests/grpc_interop.py
+
+  verify-macos:
+    name: Verify Wirequill (darwin-arm64)
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      CC: clang
+      BEND_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned compilers
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          BEND_VERSION: '2.0.40'
+          BEND_SHA256: b2be003b041eb6cfc65326be18f79eb2e0bae2189be79a18c507e661b4b6900b
+          PROTOC_VERSION: '36.2'
+          PROTOC_SHA256: 9cd98a532c5c5e0c4161314de0225de27e4c8a323917b6ea7b1b714d3ae23466
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o bend.tar.gz "https://github.com/bendlang/bend/releases/download/v${BEND_VERSION}/bend-${BEND_VERSION}-darwin-arm64.tar.gz"
+          curl -fsSL --retry 3 -o protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-osx-aarch_64.zip"
+          printf '%s  %s\n' "$BEND_SHA256" bend.tar.gz "$PROTOC_SHA256" protoc.zip | shasum -a 256 -c -
           tar -xzf bend.tar.gz
           unzip -q protoc.zip -d protoc
           printf '%s\n' "$PWD/bend/bin" "$PWD/protoc/bin" >> "$GITHUB_PATH"

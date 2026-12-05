@@ -13,12 +13,10 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  release:
-    name: Build, Test and Release (linux-x86_64)
+  build-linux:
+    name: Build & Test (linux-x86_64)
     runs-on: ubuntu-26.04
-    timeout-minutes: 15
-    permissions:
-      contents: write
+    timeout-minutes: 20
     env:
       CC: clang-23
       BEND_NO_TELEMETRY: '1'
@@ -27,7 +25,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Clang from LLVM's stable 23 channel
+      - name: Install Clang 23 and Python venv
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSL --retry 3 -o llvm.asc https://apt.llvm.org/llvm-snapshot.gpg.key
@@ -36,7 +34,7 @@ jobs:
           echo 'deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/resolute/ llvm-toolchain-resolute-23 main' \
             | sudo tee /etc/apt/sources.list.d/llvm-23.list > /dev/null
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get install -y --no-install-recommends clang-23
+          sudo apt-get install -y --no-install-recommends clang-23 python3-venv
           "$CC" --version
 
       - name: Install pinned compilers
@@ -60,6 +58,16 @@ jobs:
           BEND_HOME: ${{ runner.temp }}/bend
         run: bend test.bend
 
+      - name: External gRPC interop test (Python grpcio)
+        shell: bash
+        env:
+          BEND_HOME: ${{ runner.temp }}/bend
+        run: |
+          set -euo pipefail
+          python3 -m venv "${RUNNER_TEMP}/grpc-venv"
+          "${RUNNER_TEMP}/grpc-venv/bin/pip" install --quiet grpcio grpcio-tools
+          "${RUNNER_TEMP}/grpc-venv/bin/python" tests/grpc_interop.py
+
       - name: Package Linux x86_64 release tarball
         shell: bash
         env:
@@ -79,11 +87,88 @@ jobs:
           ln -s wirequill "$STAGE/protoc-gen-grpc"
           install -m 0644 LICENSE README.md "$STAGE/"
           tar -C "${RUNNER_TEMP}/release" -czf "${DIST}/${PKG}.tar.gz" "$PKG"
-          (cd "$DIST" && sha256sum "${PKG}.tar.gz" > SHA256SUMS)
           tar -tzvf "${DIST}/${PKG}.tar.gz"
-          cat "${DIST}/SHA256SUMS"
 
-      - name: Publish GitHub Release
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-linux-x86_64
+          path: ${{ runner.temp }}/dist/*.tar.gz
+
+  build-macos:
+    name: Build & Test (darwin-arm64)
+    runs-on: macos-15
+    timeout-minutes: 20
+    env:
+      CC: clang
+      BEND_NO_TELEMETRY: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install pinned compilers
+        working-directory: ${{ runner.temp }}
+        shell: bash
+        env:
+          BEND_VERSION: '2.0.40'
+          BEND_SHA256: b2be003b041eb6cfc65326be18f79eb2e0bae2189be79a18c507e661b4b6900b
+          PROTOC_VERSION: '36.2'
+          PROTOC_SHA256: 9cd98a532c5c5e0c4161314de0225de27e4c8a323917b6ea7b1b714d3ae23466
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o bend.tar.gz "https://github.com/bendlang/bend/releases/download/v${BEND_VERSION}/bend-${BEND_VERSION}-darwin-arm64.tar.gz"
+          curl -fsSL --retry 3 -o protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-osx-aarch_64.zip"
+          printf '%s  %s\n' "$BEND_SHA256" bend.tar.gz "$PROTOC_SHA256" protoc.zip | shasum -a 256 -c -
+          tar -xzf bend.tar.gz
+          unzip -q protoc.zip -d protoc
+          printf '%s\n' "$PWD/bend/bin" "$PWD/protoc/bin" >> "$GITHUB_PATH"
+
+      - name: Build, check and test
+        env:
+          BEND_HOME: ${{ runner.temp }}/bend
+        run: bend test.bend
+
+      - name: Package macOS arm64 release tarball
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          COPYFILE_DISABLE: '1'
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          test "$(./build/wirequill --version)" = "wirequill ${VERSION%%-*}"
+          ./build/wirequill --help > /dev/null
+          PKG="wirequill-${VERSION}-darwin-arm64"
+          STAGE="${RUNNER_TEMP}/release/${PKG}"
+          DIST="${RUNNER_TEMP}/dist"
+          mkdir -p "$STAGE" "$DIST"
+          install -m 0755 build/wirequill "$STAGE/wirequill"
+          ln -s wirequill "$STAGE/protoc-gen-wirequill"
+          ln -s wirequill "$STAGE/protoc-gen-proto"
+          ln -s wirequill "$STAGE/protoc-gen-grpc"
+          install -m 0644 LICENSE README.md "$STAGE/"
+          tar -C "${RUNNER_TEMP}/release" -czf "${DIST}/${PKG}.tar.gz" "$PKG"
+          tar -tzvf "${DIST}/${PKG}.tar.gz"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-darwin-arm64
+          path: ${{ runner.temp }}/dist/*.tar.gz
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-linux, build-macos]
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/dist
+          merge-multiple: true
+
+      - name: Generate checksums and publish GitHub Release
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -92,8 +177,15 @@ jobs:
           set -euo pipefail
           VERSION="${TAG#v}"
           DIST="${RUNNER_TEMP}/dist"
+          (cd "$DIST" && sha256sum \
+            "wirequill-${VERSION}-linux-x86_64.tar.gz" \
+            "wirequill-${VERSION}-darwin-arm64.tar.gz" \
+            > SHA256SUMS)
+          cat "${DIST}/SHA256SUMS"
           gh release create "$TAG" \
+            --repo "$GITHUB_REPOSITORY" \
             "${DIST}/wirequill-${VERSION}-linux-x86_64.tar.gz" \
+            "${DIST}/wirequill-${VERSION}-darwin-arm64.tar.gz" \
             "${DIST}/SHA256SUMS" \
             --verify-tag \
             --title "Wirequill ${TAG}" \

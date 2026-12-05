@@ -384,10 +384,326 @@ def rst_mapping(+path: String) -> IO(Unit):
     r_refused : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{1}, 3000)
     check_outcome_status(S.PB_demo_Value, r_refused, 14)
 
+def maybe_str_eq(got: Maybe<&2, String>, expected: String) -> Bool:
+  match got:
+    case Some{v}: String.eq(v, expected)
+    case None{}: False{}
+
+def check_header_validation() -> IO(Unit):
+  ok = GR.valid_header_name("x-request-id")
+    && GR.valid_header_name("x_trace.1")
+    && GR.valid_header_name("authorization")
+    && GR.valid_header_name("grpc-status-details-bin")
+    && Bool.not(GR.valid_header_name(""))
+    && Bool.not(GR.valid_header_name(":authority"))
+    && Bool.not(GR.valid_header_name(":path"))
+    && Bool.not(GR.valid_header_name(":status"))
+    && Bool.not(GR.valid_header_name("X-Upper"))
+    && Bool.not(GR.valid_header_name("bad name"))
+    && Bool.not(GR.valid_header_name("bad\r\n"))
+    && Bool.not(GR.valid_header_name("content-type"))
+    && Bool.not(GR.valid_header_name("te"))
+    && Bool.not(GR.valid_header_name("grpc-timeout"))
+    && Bool.not(GR.valid_header_name("grpc-status"))
+    && Bool.not(GR.valid_header_name("grpc-message"))
+    && Bool.not(GR.valid_header_name("host"))
+    && Bool.not(GR.valid_header_name("connection"))
+    && GR.valid_header_value("")
+    && GR.valid_header_value("abc")
+    && GR.valid_header_value("hello world")
+    && GR.valid_header_value("Bearer tok.123_-")
+    && GR.valid_header_value("YWJjZA==")
+    && Bool.not(GR.valid_header_value("a\r\nb"))
+    && Bool.not(GR.valid_header_value("a\nb"))
+    && Bool.not(GR.valid_header_value("a\rb"))
+    && Bool.not(GR.valid_header_value(" leading"))
+    && Bool.not(GR.valid_header_value("trailing "))
+    && Bool.not(GR.valid_header_value("tab\there"))
+    && Bool.not(GR.valid_header_value(SCon{Chr{0}, SNil{}}))
+    && Bool.not(GR.valid_header_value(SCon{Chr{127}, SNil{}}))
+    && Bool.not(GR.valid_header_value("café"))
+    && GR.valid_authority("localhost")
+    && GR.valid_authority("api.example.com:443")
+    && GR.valid_authority("127.0.0.1:50051")
+    && GR.valid_authority("[::1]:50051")
+    && Bool.not(GR.valid_authority(""))
+    && Bool.not(GR.valid_authority(":8080"))
+    && Bool.not(GR.valid_authority("bad host"))
+    && Bool.not(GR.valid_authority("host/path"))
+    && Bool.not(GR.valid_authority("host?q=1"))
+    && Bool.not(GR.valid_authority("host#frag"))
+    && Bool.not(GR.valid_authority("user@host"))
+    && Bool.not(GR.valid_authority("host\r\n"))
+    && maybe_str_eq(GR.resolve_authority(""), "localhost")
+    && maybe_str_eq(GR.resolve_authority("svc.local:9000"), "svc.local:9000")
+    && Maybe.is_none(&2, String, GR.resolve_authority("bad/host"))
+  status_matches(ok)
+
+def meta_say(ctx: GR.Context, value: S.PB_demo_Value) -> IO(GR.ServerReply<S.PB_demo_Value>):
+  match value:
+    case S.PB_demo_Value{13}:
+      IO.pure(GR.ServerReply<S.PB_demo_Value>, GR.ServerReply.err(S.PB_demo_Value,
+        G.GStatus{7, "denied: 100%\ncafé"},
+        [Http.Header{"x-err-init", "init-err"}],
+        [Http.Header{"x-err-trail", "trail-err"}]))
+    case S.PB_demo_Value{14}:
+      IO.pure(GR.ServerReply<S.PB_demo_Value>, GR.ServerReply.err(S.PB_demo_Value,
+        G.GStatus{5, "not found"},
+        Nil{},
+        [Http.Header{"x-trailers-only", "yes"}]))
+    case S.PB_demo_Value{15}:
+      IO.pure(GR.ServerReply<S.PB_demo_Value>, GR.ServerReply.ok(S.PB_demo_Value,
+        S.PB_demo_Value{15},
+        [Http.Header{":status", "500"}],
+        Nil{}))
+    case S.PB_demo_Value{16}:
+      IO.pure(GR.ServerReply<S.PB_demo_Value>, GR.ServerReply.ok(S.PB_demo_Value,
+        S.PB_demo_Value{16},
+        Nil{},
+        [Http.Header{"x-bad", "line1\r\nline2"}]))
+    case v:
+      +c : GR.Context = ctx
+      auth = Maybe.default(&2, String, GR.Context.authority(c), "")
+      req_id = Maybe.default(&2, String, GR.Context.header(c, "x-req-id"), "")
+      tags = String.join(GR.Context.headers_for(c, "x-tag"), ",")
+      IO.pure(GR.ServerReply<S.PB_demo_Value>, GR.ServerReply.ok(S.PB_demo_Value,
+        v,
+        [Http.Header{"x-echo-auth", auth}, Http.Header{"x-echo-req", req_id}],
+        [Http.Header{"x-echo-tags", tags}, Http.Header{"x-done", "ok"}]))
+
+def meta_list(ctx: GR.Context, value: S.PB_demo_Value, out: GR.MetaWrite<S.PB_demo_Value>) -> IO(Unit):
+  +c : GR.Context = ctx
+  auth = Maybe.default(&2, String, GR.Context.authority(c), "")
+  req_id = Maybe.default(&2, String, GR.Context.header(c, "x-req-id"), "")
+  GR.write_list_meta(~S.PB_demo_Value, GR.ServerReply.ok(List<&2, S.PB_demo_Value>,
+    [S.PB_demo_Value{1}, value],
+    [Http.Header{"x-stream-auth", auth}, Http.Header{"x-stream-req", req_id}],
+    [Http.Header{"x-stream-count", "2"}]), out)
+
+def meta_collect(ctx: GR.Context, input: IO(GR.Read<S.PB_demo_Value>)) -> IO(GR.ServerReply<S.PB_demo_Value>):
+  +c : GR.Context = ctx
+  auth = Maybe.default(&2, String, GR.Context.authority(c), "")
+  req_id = Maybe.default(&2, String, GR.Context.header(c, "x-req-id"), "")
+  do IO<GR.ServerReply<S.PB_demo_Value>>:
+    r : GR.Outcome(List<&2, S.PB_demo_Value>) <- GR.all(~S.PB_demo_Value, input)
+    return GR.ServerReply{collected(r), GR.ResponseMeta{
+      [Http.Header{"x-collect-auth", auth}],
+      [Http.Header{"x-collect-req", req_id}]}}
+
+def echo_meta_each(fuel: Nat, item: GR.Read<S.PB_demo_Value>, output: GR.MetaWrite<S.PB_demo_Value>,
+  trailers: List<&2, Http.Header>) -> IO(Unit):
+  match fuel item output:
+    case _ _ GR.FailedMetaWrite{_}: IO.pure(Unit, Unit{})
+    case _ GR.End{} GR.MetaWrite{_, _, finish}: finish(G.GStatus{0, ""}, trailers)
+    case _ GR.Refused{st} GR.MetaWrite{_, _, finish}: finish(st, trailers)
+    case 0n _ GR.MetaWrite{_, _, finish}: finish(G.GStatus{8, "test stream limit exceeded"}, Nil{})
+    case 1n+f GR.Item{v, next} GR.MetaWrite{_, send, _}:
+      do IO<Unit>:
+        writer : GR.MetaWrite<S.PB_demo_Value> <- send(v)
+        event : GR.Read<S.PB_demo_Value> <- next(Unit{})
+        echo_meta_each(f, event, writer, trailers)
+
+def start_meta_chat(out: GR.MetaWrite<S.PB_demo_Value>, auth: String, req_id: String,
+  input: IO(GR.Read<S.PB_demo_Value>)) -> IO(Unit):
+  match out:
+    case GR.FailedMetaWrite{_}: IO.pure(Unit, Unit{})
+    case GR.MetaWrite{send_h, _, _}:
+      do IO<Unit>:
+        w : GR.MetaWrite<S.PB_demo_Value> <- send_h([Http.Header{"x-chat-auth", auth}])
+        e : GR.Read<S.PB_demo_Value> <- input
+        echo_meta_each(H2.H2io.fuel(), e, w, [Http.Header{"x-chat-req", req_id}])
+
+def meta_chat(ctx: GR.Context, input: IO(GR.Read<S.PB_demo_Value>), out: GR.MetaWrite<S.PB_demo_Value>) -> IO(Unit):
+  +c : GR.Context = ctx
+  auth = Maybe.default(&2, String, GR.Context.authority(c), "")
+  req_id = Maybe.default(&2, String, GR.Context.header(c, "x-req-id"), "")
+  start_meta_chat(out, auth, req_id, input)
+
+def handle_meta(call: GR.Call) -> IO(Unit):
+  S.PB_demo_Echo.accept_meta(S.PB_demo_Echo.MetaHandlers{meta_say, meta_list, meta_collect, meta_chat}, call)
+
+def check_meta_unary(r: GR.ResponseOutcome(S.PB_demo_Value), want_val: U32, want_auth: String,
+  want_req: String, want_tags: String) -> IO(Unit):
+  match r:
+    case Done{GR.CallResult{S.PB_demo_Value{v}, +meta}}:
+      ok = U32.is_eq(v, want_val)
+        && maybe_str_eq(GR.ResponseMeta.header(meta, "x-echo-auth"), want_auth)
+        && maybe_str_eq(GR.ResponseMeta.header(meta, "x-echo-req"), want_req)
+        && maybe_str_eq(GR.ResponseMeta.trailer(meta, "x-echo-tags"), want_tags)
+        && maybe_str_eq(GR.ResponseMeta.trailer(meta, "x-done"), "ok")
+      status_matches(ok)
+    case Fail{GR.CallError{G.GStatus{code, msg}, _}}:
+      IO.die(Unit, 1, "meta unary RPC failed: " ++ U32.show(code) ++ " " ++ msg)
+
+def has_no_headers(meta: GR.ResponseMeta) -> Bool:
+  match meta:
+    case GR.ResponseMeta{hs, _}: List.is_empty(&2, Http.Header, hs)
+
+def check_meta_err(r: GR.ResponseOutcome(S.PB_demo_Value), want_code: U32, want_msg: String,
+  want_init: Maybe<&2, String>, want_trail: String, want_trail_val: String) -> IO(Unit):
+  match r want_init:
+    case Fail{GR.CallError{G.GStatus{code, msg}, +meta}} Some{init_val}:
+      ok = U32.is_eq(code, want_code)
+        && String.eq(msg, want_msg)
+        && maybe_str_eq(GR.ResponseMeta.header(meta, "x-err-init"), init_val)
+        && maybe_str_eq(GR.ResponseMeta.trailer(meta, want_trail), want_trail_val)
+      status_matches(ok)
+    case Fail{GR.CallError{G.GStatus{code, msg}, +meta}} None{}:
+      ok = U32.is_eq(code, want_code)
+        && String.eq(msg, want_msg)
+        && has_no_headers(meta)
+        && maybe_str_eq(GR.ResponseMeta.trailer(meta, want_trail), want_trail_val)
+      status_matches(ok)
+    case _ _: IO.die(Unit, 1, "expected metadata error response")
+
+def check_meta_err_code(-A: Data, r: GR.ResponseOutcome(A), expected: U32) -> IO(Unit):
+  match r:
+    case Fail{GR.CallError{G.GStatus{code, _}, _}}: status_matches(U32.is_eq(code, expected))
+    case Done{_}: IO.die(Unit, 1, "expected metadata RPC error")
+
+def check_meta_list(r: GR.ResponseOutcome(List<&2, S.PB_demo_Value>), want_auth: String, want_req: String) -> IO(Unit):
+  match r:
+    case Done{GR.CallResult{[S.PB_demo_Value{1}, S.PB_demo_Value{42}], +meta}}:
+      ok = maybe_str_eq(GR.ResponseMeta.header(meta, "x-stream-auth"), want_auth)
+        && maybe_str_eq(GR.ResponseMeta.header(meta, "x-stream-req"), want_req)
+        && maybe_str_eq(GR.ResponseMeta.trailer(meta, "x-stream-count"), "2")
+      status_matches(ok)
+    case _: IO.die(Unit, 1, "meta server-stream response mismatch")
+
+def consume_stream_meta_end(end_ev: GR.MetaRead<S.PB_demo_Value>, first_ok: Bool) -> GR.ResponseOutcome(S.PB_demo_Value):
+  match end_ev first_ok:
+    case GR.MetaEnd{meta} True{}: Done{GR.CallResult{S.PB_demo_Value{42}, meta}}
+    case GR.MetaEnd{meta} False{}: Fail{GR.CallError{G.GStatus{13, "missing header on first item"}, meta}}
+    case GR.MetaRefused{err} _: Fail{err}
+    case GR.MetaItem{_, _, _} _: Fail{GR.CallError{G.GStatus{13, "unexpected extra item"}, GR.ResponseMeta.empty()}}
+
+def consume_stream_meta_tail(ev: GR.MetaRead<S.PB_demo_Value>, first_ok: Bool) -> IO(GR.ResponseOutcome(S.PB_demo_Value)):
+  match ev:
+    case GR.MetaItem{S.PB_demo_Value{42}, _, next}:
+      do IO<GR.ResponseOutcome(S.PB_demo_Value)>:
+        end_ev : GR.MetaRead<S.PB_demo_Value> <- next(Unit{})
+        return consume_stream_meta_end(end_ev, first_ok)
+    case GR.MetaRefused{err}: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{err})
+    case _: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{GR.CallError{G.GStatus{13, "unexpected stream tail"}, GR.ResponseMeta.empty()}})
+
+def consume_stream_meta(ev: GR.MetaRead<S.PB_demo_Value>) -> IO(GR.ResponseOutcome(S.PB_demo_Value)):
+  match ev:
+    case GR.MetaItem{S.PB_demo_Value{1}, hs, next}:
+      first_ok = maybe_str_eq(GR.header(hs, "x-stream-auth"), "stream.local:9000")
+      do IO<GR.ResponseOutcome(S.PB_demo_Value)>:
+        second : GR.MetaRead<S.PB_demo_Value> <- next(Unit{})
+        consume_stream_meta_tail(second, first_ok)
+    case GR.MetaRefused{err}: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{err})
+    case _: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{GR.CallError{G.GStatus{13, "unexpected first item"}, GR.ResponseMeta.empty()}})
+
+def check_stream_meta_res(r: GR.ResponseOutcome(S.PB_demo_Value)) -> IO(Unit):
+  match r:
+    case Done{GR.CallResult{S.PB_demo_Value{42}, +meta}}:
+      ok = maybe_str_eq(GR.ResponseMeta.header(meta, "x-stream-auth"), "stream.local:9000")
+        && maybe_str_eq(GR.ResponseMeta.trailer(meta, "x-stream-count"), "2")
+      status_matches(ok)
+    case _: IO.die(Unit, 1, "stream_with_options response mismatch")
+
+def check_collect_meta(r: GR.ResponseOutcome(S.PB_demo_Value)) -> IO(Unit):
+  match r:
+    case Done{GR.CallResult{S.PB_demo_Value{42}, +meta}}:
+      ok = maybe_str_eq(GR.ResponseMeta.header(meta, "x-collect-auth"), "collect.local:9000")
+        && maybe_str_eq(GR.ResponseMeta.trailer(meta, "x-collect-req"), "col-1")
+      status_matches(ok)
+    case _: IO.die(Unit, 1, "meta client-stream response mismatch")
+
+def check_chat_meta(r: GR.ResponseOutcome(List<&2, S.PB_demo_Value>)) -> IO(Unit):
+  match r:
+    case Done{GR.CallResult{[S.PB_demo_Value{1}, S.PB_demo_Value{42}], +meta}}:
+      ok = maybe_str_eq(GR.ResponseMeta.header(meta, "x-chat-auth"), "chat.local:9000")
+        && maybe_str_eq(GR.ResponseMeta.trailer(meta, "x-chat-req"), "chat-1")
+      status_matches(ok)
+    case _: IO.die(Unit, 1, "meta bidi-stream response mismatch")
+
+def meta_chat_second(ok_h: Bool, hs: List<&2, Http.Header>, next: Unit -> IO(GR.MetaRead<S.PB_demo_Value>),
+  writer: GR.Write<S.PB_demo_Value>) -> IO(GR.ResponseOutcome(S.PB_demo_Value)):
+  match ok_h:
+    case False{}: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{GR.CallError{G.GStatus{13, "missing x-chat-auth"}, GR.ResponseMeta{hs, Nil{}}}})
+    case True{}: GR.client_one_meta(~S.PB_demo_Value, ~S.PB_demo_Value, [S.PB_demo_Value{42}], writer, next(Unit{}))
+
+def meta_chat_first(first: GR.MetaRead<S.PB_demo_Value>, writer: GR.Write<S.PB_demo_Value>) -> IO(GR.ResponseOutcome(S.PB_demo_Value)):
+  match first:
+    case GR.MetaItem{S.PB_demo_Value{1}, +hs, next}:
+      meta_chat_second(maybe_str_eq(GR.header(hs, "x-chat-auth"), "chat.local:9000"), hs, next, writer)
+    case GR.MetaRefused{err}: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{err})
+    case _: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{GR.CallError{G.GStatus{13, "wrong first meta duplex response"}, GR.ResponseMeta.empty()}})
+
+def meta_converse(out: GR.Write<S.PB_demo_Value>, input: IO(GR.MetaRead<S.PB_demo_Value>)) -> IO(GR.ResponseOutcome(S.PB_demo_Value)):
+  match out:
+    case GR.FailedWrite{st}: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{GR.CallError{st, GR.ResponseMeta.empty()}})
+    case GR.Write{send, _}:
+      do IO<GR.ResponseOutcome(S.PB_demo_Value)>:
+        w : GR.Write<S.PB_demo_Value> <- send(S.PB_demo_Value{1})
+        first : GR.MetaRead<S.PB_demo_Value> <- input
+        meta_chat_first(first, w)
+
+def check_chat_duplex_meta(r: GR.ResponseOutcome(S.PB_demo_Value)) -> IO(Unit):
+  match r:
+    case Done{GR.CallResult{S.PB_demo_Value{42}, +meta}}:
+      ok = maybe_str_eq(GR.ResponseMeta.header(meta, "x-chat-auth"), "chat.local:9000")
+        && maybe_str_eq(GR.ResponseMeta.trailer(meta, "x-chat-req"), "chat-2")
+      status_matches(ok)
+    case _: IO.die(Unit, 1, "exchange_with_options response mismatch")
+
+def meta_roundtrip(+path: String) -> IO(Unit):
+  do IO<Unit>:
+    check_header_validation()
+    l : Listener <- IO.try(Listener, Sys.Sys.unix_listen(path, 384))
+    IO.spawn(Unit, GR.serve(~handle_meta, l))
+    socket : Socket <- IO.try(Socket, Sys.Sys.unix_connect(path))
+    +conn : Chan(H2.H2Msg) <- H2.H2io.client(socket)
+    opts1 : GR.CallOptions = GR.CallOptions{"echo.internal:8443", [
+      Http.Header{"x-req-id", "req-42"},
+      Http.Header{"x-tag", "alpha"},
+      Http.Header{"x-tag", "beta"}
+    ], 3000}
+    r1 : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{42}, opts1)
+    check_meta_unary(r1, 42, "echo.internal:8443", "req-42", "alpha,beta")
+    r_def : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{7}, GR.CallOptions{"", [Http.Header{"x-req-id", "def"}], 3000})
+    check_meta_unary(r_def, 7, "localhost", "def", "")
+    r_err : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{13}, GR.CallOptions.default(3000))
+    check_meta_err(r_err, 7, "denied: 100%\ncafé", Some{"init-err"}, "x-err-trail", "trail-err")
+    r_to : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{14}, GR.CallOptions.default(3000))
+    check_meta_err(r_to, 5, "not found", None{}, "x-trailers-only", "yes")
+    r_bad_sh : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{15}, GR.CallOptions.default(3000))
+    check_meta_err_code(S.PB_demo_Value, r_bad_sh, 13)
+    r_bad_st : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{16}, GR.CallOptions.default(3000))
+    check_meta_err_code(S.PB_demo_Value, r_bad_st, 13)
+    r_bad_auth : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{1}, GR.CallOptions{"bad/auth", Nil{}, 3000})
+    check_meta_err_code(S.PB_demo_Value, r_bad_auth, 3)
+    r_bad_pseudo : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{1}, GR.CallOptions{"localhost", [Http.Header{":path", "/evil"}], 3000})
+    check_meta_err_code(S.PB_demo_Value, r_bad_pseudo, 3)
+    r_bad_crlf : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{1}, GR.CallOptions{"localhost", [Http.Header{"x-req", "a\r\nb"}], 3000})
+    check_meta_err_code(S.PB_demo_Value, r_bad_crlf, 3)
+    r_bad_res : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{1}, GR.CallOptions{"localhost", [Http.Header{"grpc-status", "0"}], 3000})
+    check_meta_err_code(S.PB_demo_Value, r_bad_res, 3)
+    r_list : GR.ResponseOutcome(List<&2, S.PB_demo_Value>) <- S.PB_demo_Echo.call_with_options.List(conn, S.PB_demo_Value{42},
+      GR.CallOptions{"stream.local:9000", [Http.Header{"x-req-id", "ls-1"}], 3000})
+    check_meta_list(r_list, "stream.local:9000", "ls-1")
+    r_stream : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.stream_with_options.List(~S.PB_demo_Value, conn, S.PB_demo_Value{42},
+      input => IO.bind(GR.MetaRead<S.PB_demo_Value>, GR.ResponseOutcome(S.PB_demo_Value), input, consume_stream_meta),
+      GR.CallOptions{"stream.local:9000", [Http.Header{"x-req-id", "ls-2"}], 3000})
+    check_stream_meta_res(r_stream)
+    r_col : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Collect(conn, [S.PB_demo_Value{12}, S.PB_demo_Value{30}],
+      GR.CallOptions{"collect.local:9000", [Http.Header{"x-req-id", "col-1"}], 3000})
+    check_collect_meta(r_col)
+    r_chat : GR.ResponseOutcome(List<&2, S.PB_demo_Value>) <- S.PB_demo_Echo.call_with_options.Chat(conn, [S.PB_demo_Value{1}, S.PB_demo_Value{42}],
+      GR.CallOptions{"chat.local:9000", [Http.Header{"x-req-id", "chat-1"}], 3000})
+    check_chat_meta(r_chat)
+    r_chat_ex : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.exchange_with_options.Chat(~S.PB_demo_Value, conn, meta_converse,
+      GR.CallOptions{"chat.local:9000", [Http.Header{"x-req-id", "chat-2"}], 3000})
+    check_chat_duplex_meta(r_chat_ex)
+
 def roundtrip(+path: String) -> IO(Unit):
   do IO<Unit>:
     check_rst_table()
     check_deadline_parser()
+    meta_roundtrip(path ++ ".m")
     l : Listener <- IO.try(Listener, Sys.Sys.unix_listen(path, 384))
     IO.spawn(Unit, GR.serve(~handle, l))
     socket : Socket <- IO.try(Socket, Sys.Sys.unix_connect(path))
