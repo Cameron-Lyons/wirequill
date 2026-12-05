@@ -60,16 +60,6 @@ def service_outputs(+first: String, again: String) -> IO(Unit):
     check_listing(first, listing)
     Host.command("diff", ["-qr", first, again])
 
-def messages(+bend: String, +protoc: String, +work: String, +fixtures: String) -> IO(Unit):
-  +dir = work ++ "/messages"
-  do IO<Unit>:
-    generate(protoc, "wirequill", fixtures, dir, ["fixture.proto"])
-    absent(dir ++ "/grpc_runtime.bend")
-    equal_files("runtime.bend", dir ++ "/runtime.bend")
-    equal_files("message_values.bend", dir ++ "/message_values.bend")
-    Host.command(bend, [dir ++ "/schema.bend", "--check-only"])
-    Host.command(bend, ["tests/interop.bend", bend, protoc, work, fixtures, dir])
-
 def check_failure(+expected: String, status: U32 & (String & String)) -> IO(Unit):
   (raw_code, outputs) = status
   (out, raw_err) = outputs
@@ -78,6 +68,51 @@ def check_failure(+expected: String, status: U32 & (String & String)) -> IO(Unit
   failed = Bool.not(U32.is_zero(code))
   reason = "Expected diagnostic " ++ String.quote(expected) ++ ", got exit " ++ U32.show(code) ++ "\n" ++ err
   require(failed && String.is_empty(out) && String.contains(err, expected), reason)
+
+def check_cli_ok(+expected: String, exact: Bool, status: U32 & (String & String)) -> IO(Unit):
+  (raw_code, outputs) = status
+  (raw_out, raw_err) = outputs
+  +code : U32 = raw_code
+  +out : String = raw_out
+  +err : String = raw_err
+  matched = Bool.pick(Bool, exact, String.eq(out, expected), String.contains(out, expected))
+  reason = "Unexpected CLI output (exit " ++ U32.show(code) ++ ")\nstdout: " ++ out ++ "\nstderr: " ++ err
+  require(U32.is_zero(code) && String.is_empty(err) && matched, reason)
+
+def check_cli() -> IO(Unit):
+  do IO<Unit>:
+    v1 : U32 & (String & String) <- Host.run("build/wirequill", ["--version"], "", 10000)
+    check_cli_ok("wirequill 0.1.0\n", True{}, v1)
+    v2 : U32 & (String & String) <- Host.run("build/wirequill", ["-V"], "", 10000)
+    check_cli_ok("wirequill 0.1.0\n", True{}, v2)
+    h1 : U32 & (String & String) <- Host.run("build/wirequill", ["--help"], "", 10000)
+    check_cli_ok("protoc", False{}, h1)
+    h2 : U32 & (String & String) <- Host.run("build/wirequill", ["-h"], "", 10000)
+    check_cli_ok("--version", False{}, h2)
+    bad1 : U32 & (String & String) <- Host.run("build/wirequill", ["--unknown"], "", 10000)
+    check_failure("Unknown argument: --unknown", bad1)
+    bad2 : U32 & (String & String) <- Host.run("build/wirequill", ["--version", "extra"], "", 10000)
+    check_failure("Unexpected arguments", bad2)
+
+def messages(+bend: String, +protoc: String, +work: String, +fixtures: String) -> IO(Unit):
+  +dir = work ++ "/messages"
+  +types_dir = work ++ "/types"
+  +struct_dir = work ++ "/struct"
+  +plugin : String = "--plugin=build/protoc-gen-wirequill"
+  +include = "-I" ++ fixtures
+  do IO<Unit>:
+    generate(protoc, "wirequill", fixtures, dir, ["fixture.proto"])
+    absent(dir ++ "/grpc_runtime.bend")
+    equal_files("runtime.bend", dir ++ "/runtime.bend")
+    equal_files("message_values.bend", dir ++ "/message_values.bend")
+    Host.command(bend, [dir ++ "/schema.bend", "--check-only"])
+    Host.command(protoc, [plugin, include, "--wirequill_out=" ++ types_dir, "--wirequill_opt=module=types", "types.proto"])
+    Host.command(protoc, [plugin, include, "--wirequill_out=" ++ types_dir, "--wirequill_opt=module=types_keep,preserve_unknown", "types.proto"])
+    Host.command(bend, [types_dir ++ "/types.bend", "--check-only"])
+    Host.command(bend, [types_dir ++ "/types_keep.bend", "--check-only"])
+    Host.command(protoc, [plugin, "--wirequill_out=" ++ struct_dir, "google/protobuf/struct.proto"])
+    Host.command(protoc, [plugin, "--wirequill_out=" ++ struct_dir, "--wirequill_opt=module=struct_keep,preserve_unknown", "google/protobuf/struct.proto"])
+    Host.command(bend, ["tests/interop.bend", bend, protoc, work, fixtures, dir, types_dir, struct_dir])
 
 def rejects(+protoc: String, args: List<String>, diagnostic: String) -> IO(Unit):
   do IO<Unit>:
@@ -113,6 +148,51 @@ def check_chunks(+bend: String, protoc: String, +fixtures: String, +dir: String)
     Host.write_text(test_file, "import Base\nimport ./schema.bend as S\ndef main() -> Maybe<&2, S.PB_Row0>:\n  do Maybe<&2, S.PB_Row0>:\n    bytes : List<&2, U32> <- S.PB_Row63.encode(S.PB_Row63{42})\n    S.PB_Row0.decode(bytes)\n")
     Host.command(bend, [test_file, "--check-only"])
 
+def comment_lines(n: Nat, acc: String) -> String:
+  match n:
+    case 0n: String.reverse(acc)
+    case 1n+p:
+      comment_lines(p, String.reverse.go("// xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\n", acc))
+
+def check_file_gt(pair: File & Result<&1, &1, U32 & String, U32>, min_bytes: U32, why: String) -> IO(Unit):
+  (f, res) = pair
+  do IO<Unit>:
+    File.close(f)
+    size : U32 <- IO.pass(U32, res)
+    require(U32.is_gt(size, min_bytes), why)
+
+def check_large_request(+bend: String, +protoc: String, +work: String, +fixtures: String, +dir: String) -> IO(Unit):
+  +desc = work ++ "/large.desc"
+  +test_file = dir ++ "/large_check.bend"
+  +app = work ++ "/large-test"
+  do IO<Unit>:
+    Host.write_text(fixtures ++ "/big_base.proto",
+      "syntax = \"proto3\";\npackage big;\n" ++ comment_lines(900n, "") ++ "message Before { uint32 v = 1; }\n")
+    Host.write_text(fixtures ++ "/big_root.proto",
+      "syntax = \"proto3\";\npackage big;\nimport \"big_base.proto\";\nmessage After { Before item = 1; uint32 id = 2; }\n")
+    Host.command(protoc, ["-I" ++ fixtures, "--include_source_info", "-o", desc, "big_base.proto", "big_root.proto"])
+    f : File <- IO.try(File, File.open(desc, "r"))
+    sz : File & Result<&1, &1, U32 & String, U32> <- File.size(f)
+    check_file_gt(sz, 65536, "Expected large descriptor test input to exceed 64 KiB")
+    generate(protoc, "wirequill", fixtures, dir, ["big_root.proto"])
+    Host.command(bend, [dir ++ "/schema.bend", "--check-only"])
+    Host.write_text(test_file, String.join([
+      "import Base",
+      "import ./schema.bend as S",
+      "def check_roundtrip(m: Maybe<&2, S.PB_big_After>) -> IO(Unit):",
+      "  match m:",
+      "    case Some{S.PB_big_After{Some{S.PB_big_Before{7}}, 42}}: IO.pure(Unit, Unit{})",
+      "    case _: IO.die(Unit, 1, \"large-request schema roundtrip failed\")",
+      "def roundtrip() -> Maybe<&2, S.PB_big_After>:",
+      "  do Maybe<&2, S.PB_big_After>:",
+      "    bytes : List<&2, U32> <- S.PB_big_After.encode(S.PB_big_After{Some{S.PB_big_Before{7}}, 42})",
+      "    S.PB_big_After.decode(bytes)",
+      "def main() -> IO(Unit):",
+      "  check_roundtrip(roundtrip())"
+    ], "\n") ++ "\n")
+    Host.command(bend, [test_file, "-o", app])
+    Host.command(app, Nil{})
+
 def compatibility(+bend: String, +protoc: String, +fixtures: String, +dir: String, executable: String) -> IO(Unit):
   +plugin : String = "--plugin=build/protoc-gen-wirequill"
   +include = "-I" ++ fixtures
@@ -129,12 +209,14 @@ def suite(+work: String) -> IO(Unit):
   +grpc = work ++ "/grpc"
   +again = work ++ "/rpc-repeat"
   +compat = work ++ "/compat"
+  +large = work ++ "/large"
   +errors = work ++ "/errors"
   do IO<Unit>:
     +bend : String <- Host.tool("BEND", "bend")
     +protoc : String <- Host.tool("PROTOC", "protoc")
-    Host.command("mkdir", [fixtures, work ++ "/messages", tree, grpc, again, errors, compat])
+    Host.command("mkdir", [fixtures, work ++ "/messages", work ++ "/types", work ++ "/struct", tree, grpc, again, errors, compat, large])
     Fixtures.write(fixtures)
+    check_cli()
     Host.command(bend, ["tests/descriptors.bend"])
     Host.command(bend, ["tests/runtime.bend", "-o", work ++ "/runtime-test"])
     Host.command(work ++ "/runtime-test", Nil{})
@@ -148,6 +230,7 @@ def suite(+work: String) -> IO(Unit):
     generated_test(bend, "tests/grpc/roundtrip.bend", grpc, work ++ "/grpc-test", [work ++ "/echo.sock"])
     compatibility(bend, protoc, fixtures, compat, work ++ "/compat-test")
     check_chunks(bend, protoc, fixtures, compat)
+    check_large_request(bend, protoc, work, fixtures, large)
     negative(protoc, fixtures, errors)
     IO.print("Protobuf interoperability, gRPC transport, and plugin error tests passed.")
 

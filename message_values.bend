@@ -30,6 +30,9 @@ def many(~A: Data, ~get: R.Value -> Maybe<&2, A>, number: U32, wire: U32, fs: Li
     xs : List<&2, R.Value> <- R.read_many(number, wire, fs)
     list_go(~A, ~get, xs, Some{Nil{}})
 
+def emit_field_into(number: U32, value: R.Value, out: List<&2, R.Field>) -> List<&2, R.Field>:
+  Con{R.Field{number, value}, out}
+
 def emit_optional_into(~A: Data, ~put: A -> R.Value, number: U32, v: Maybe<&2, A>, out: List<&2, R.Field>) -> List<&2, R.Field>:
   match v:
     case None{}: out

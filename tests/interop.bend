@@ -23,13 +23,21 @@ def utf8_bytes(r: Result<&2, &1, P.Error, Bytes.Bytes>) -> IO(String):
     case Done{b}: IO.pure(String, Bytes.to_string(b))
     case Fail{_}: IO.die(String, 1, "invalid Unicode in textproto fixture")
 
-def encode(protoc: String, include: String, input: String) -> IO(String):
+def encode_msg(protoc: String, include: String, full_name: String, proto: String, input: String) -> IO(String):
   do IO<String>:
     text : String <- utf8_bytes(P.utf8.encode(input))
-    pipe(protoc, [include, "--encode=sample.Item", "fixture.proto"], text)
+    pipe(protoc, [include, "--encode=" ++ full_name, proto], text)
 
-def decode(protoc: String, include: String, wire: String) -> IO(String):
-  pipe(protoc, [include, "--decode=sample.Item", "fixture.proto"], wire)
+def decode_msg(protoc: String, include: String, full_name: String, proto: String, wire: String) -> IO(String):
+  pipe(protoc, [include, "--decode=" ++ full_name, proto], wire)
+
+def encode_well_known(protoc: String, full_name: String, proto: String, input: String) -> IO(String):
+  do IO<String>:
+    text : String <- utf8_bytes(P.utf8.encode(input))
+    pipe(protoc, ["--encode=" ++ full_name, proto], text)
+
+def decode_well_known(protoc: String, full_name: String, proto: String, wire: String) -> IO(String):
+  pipe(protoc, ["--decode=" ++ full_name, proto], wire)
 
 def check(ok: Bool, reason: String) -> IO(Unit):
   match ok:
@@ -44,12 +52,45 @@ def run(bend: String, +protoc: String, work: String, fixtures: String, messages:
     original : String <- Host.read_text("tests/proto/roundtrip.bend")
     Host.write_text(source, original)
     Host.command(bend, [source, "-o", app])
-    before : String <- encode(protoc, include, Fixtures.item_text())
+    before : String <- encode_msg(protoc, include, "sample.Item", "fixture.proto", Fixtures.item_text())
     changed : String <- pipe(app, Nil{}, before)
-    actual : String <- decode(protoc, include, changed)
-    wanted : String <- encode(protoc, include, Fixtures.item_with_count(7))
-    expected : String <- decode(protoc, include, wanted)
+    actual : String <- decode_msg(protoc, include, "sample.Item", "fixture.proto", changed)
+    wanted : String <- encode_msg(protoc, include, "sample.Item", "fixture.proto", Fixtures.item_with_count(7))
+    expected : String <- decode_msg(protoc, include, "sample.Item", "fixture.proto", wanted)
     check(String.eq(actual, expected), "protoc decoded a different message after the Bend update")
+
+def run_types(bend: String, +protoc: String, work: String, fixtures: String, types_dir: String) -> IO(Unit):
+  +include = "-I" ++ fixtures
+  +source = types_dir ++ "/types_roundtrip.bend"
+  +app = work ++ "/types-interop"
+  do IO<Unit>:
+    original : String <- Host.read_text("tests/proto/types_roundtrip.bend")
+    Host.write_text(source, original)
+    Host.command(bend, [source, "-o", app])
+    before : String <- encode_msg(protoc, include, "types.AllScalars", "types.proto",
+      Fixtures.all_scalars_text("-12.5", "-42", False{}))
+    changed : String <- pipe(app, Nil{}, before)
+    actual : String <- decode_msg(protoc, include, "types.AllScalars", "types.proto", changed)
+    wanted : String <- encode_msg(protoc, include, "types.AllScalars", "types.proto",
+      Fixtures.all_scalars_text("42.25", "99", True{}))
+    expected : String <- decode_msg(protoc, include, "types.AllScalars", "types.proto", wanted)
+    check(String.eq(actual, expected), "protoc decoded a different AllScalars message after the Bend update")
+
+def run_struct(bend: String, +protoc: String, work: String, struct_dir: String) -> IO(Unit):
+  +source = struct_dir ++ "/struct_roundtrip.bend"
+  +app = work ++ "/struct-interop"
+  do IO<Unit>:
+    original : String <- Host.read_text("tests/proto/struct_roundtrip.bend")
+    Host.write_text(source, original)
+    Host.command(bend, [source, "-o", app])
+    before : String <- encode_well_known(protoc, "google.protobuf.Struct", "google/protobuf/struct.proto",
+      Fixtures.struct_text(False{}))
+    changed : String <- pipe(app, Nil{}, before)
+    actual : String <- decode_well_known(protoc, "google.protobuf.Struct", "google/protobuf/struct.proto", changed)
+    wanted : String <- encode_well_known(protoc, "google.protobuf.Struct", "google/protobuf/struct.proto",
+      Fixtures.struct_text(True{}))
+    expected : String <- decode_well_known(protoc, "google.protobuf.Struct", "google/protobuf/struct.proto", wanted)
+    check(String.eq(actual, expected), "protoc decoded a different google.protobuf.Struct after the Bend update")
 
 def check_malformed(result: U32 & String & String) -> IO(Unit):
   match result:
@@ -67,9 +108,11 @@ def malformed(plugin: String) -> IO(Unit):
 # codec executable it exchanges data with are both native programs.
 def launch(args: List<String>) -> IO(Unit):
   match args:
-    case [_, bend, protoc, work, fixtures, messages]:
+    case [_, +bend, +protoc, +work, +fixtures, messages, types_dir, struct_dir]:
       do IO<Unit>:
         run(bend, protoc, work, fixtures, messages)
+        run_types(bend, protoc, work, fixtures, types_dir)
+        run_struct(bend, protoc, work, struct_dir)
         malformed("build/wirequill")
     case _: IO.die(Unit, 1, "Run bend test.bend from the project root")
 

@@ -44,8 +44,59 @@ def respond(f: File, result: W.Checked(Generation)) -> IO(Unit):
     case Fail{msg}: Resp.error(f, msg)
     case Done{plan}: generate(f, plan)
 
-def main() -> IO(Unit):
+def version() -> String:
+  "wirequill 0.1.0"
+
+def usage() -> String:
+  String.join([
+    "Usage: wirequill [--help | -h | --version | -V]",
+    "",
+    "Wirequill is a protoc compiler plugin that generates Bend proto3 codecs and gRPC stubs.",
+    "With no arguments, it reads a CodeGeneratorRequest from /dev/stdin and writes a",
+    "CodeGeneratorResponse to /dev/stdout.",
+    "",
+    "Example:",
+    "  protoc -I . --plugin=protoc-gen-wirequill --wirequill_out=generated schema.proto",
+    "",
+    "Generator options (--wirequill_opt=...):",
+    "  module=NAME       Write NAME.bend instead of schema.bend",
+    "  preserve_unknown  Retain unknown fields on every generated message",
+    "",
+    "Options:",
+    "  -h, --help        Show this help message and exit",
+    "  -V, --version     Show version information and exit"
+  ], "\n")
+
+def plugin() -> IO(Unit):
   do IO<Unit>:
     req : W.Doc <- Request.read()
     f : File <- IO.try(File, File.open("/dev/stdout", "w"))
     respond(f, prepare(req))
+
+def cli_error(msg: String) -> IO(Unit):
+  do IO<Unit>:
+    IO.print_err(msg)
+    IO.print_err(usage())
+    IO.exit(2)
+
+def dispatch_flag(is_ver: Bool, is_help: Bool, arg: String) -> IO(Unit):
+  match is_ver is_help:
+    case True{} _: IO.print(version())
+    case False{} True{}: IO.print(usage())
+    case False{} False{}: cli_error("Unknown argument: " ++ arg)
+
+def dispatch_args(rest: List<String>) -> IO(Unit):
+  match rest:
+    case Nil{}: plugin()
+    case Con{+arg, Nil{}}:
+      dispatch_flag(String.eq(arg, "--version") || String.eq(arg, "-V"),
+        String.eq(arg, "--help") || String.eq(arg, "-h"), arg)
+    case Con{_, Con{_, _}}: cli_error("Unexpected arguments")
+
+def dispatch_cli(args: List<String>) -> IO(Unit):
+  match args:
+    case Nil{}: plugin()
+    case Con{_, rest}: dispatch_args(rest)
+
+def main() -> IO(Unit):
+  IO.bind(List<String>, Unit, IO.args(), dispatch_cli)

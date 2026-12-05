@@ -81,6 +81,79 @@ def legacy() -> String:
     "message Old { required bool value = 1; }"
   ], "\n") ++ "\n"
 
+def types_schema() -> String:
+  String.join([
+    "syntax = \"proto3\";",
+    "package types;",
+    "",
+    "message Entry {",
+    "  string title = 1;",
+    "  uint32 rank = 2;",
+    "}",
+    "",
+    "message AllScalars {",
+    "  double ratio = 1;",
+    "  float scale = 2;",
+    "  int32 signed32 = 3;",
+    "  int64 signed64 = 4;",
+    "  uint64 unsigned64 = 5;",
+    "  sint64 zigzag64 = 6;",
+    "  sfixed32 fixed_s32 = 7;",
+    "  sfixed64 fixed_s64 = 8;",
+    "  map<int32, string> by_int32 = 9;",
+    "  map<bool, uint32> by_bool = 10;",
+    "  map<int64, string> by_int64 = 11;",
+    "  map<string, Entry> by_name = 12;",
+    "  map<int32, Entry> by_id = 13;",
+    "}"
+  ], "\n") ++ "\n"
+
+def all_scalars_extra(extra: Bool) -> List<&2, String>:
+  match extra:
+    case False{}: Nil{}
+    case True{}: ["by_name { key: \"beta\" value { title: \"second\" rank: 2 } }"]
+
+def all_scalars_text(ratio: String, signed32: String, extra: Bool) -> String:
+  String.join(List.append(&2, String, [
+    "ratio: " ++ ratio,
+    "scale: -3.25",
+    "signed32: " ++ signed32,
+    "signed64: -9000000000000000000",
+    "unsigned64: 12345678901234567890",
+    "zigzag64: -1000000000000",
+    "fixed_s32: -123456",
+    "fixed_s64: -987654321098765432",
+    "by_int32 { key: -5 value: \"neg\" }",
+    "by_int32 { key: 7 value: \"pos\" }",
+    "by_bool { key: false value: 10 }",
+    "by_bool { key: true value: 20 }",
+    "by_int64 { key: -77 value: \"minus\" }",
+    "by_int64 { key: 900 value: \"plus\" }",
+    "by_name { key: \"alpha\" value { title: \"first\" rank: 1 } }",
+    "by_name { key: \"empty\" value {} }",
+    "by_id { key: -5 value { title: \"neg-entry\" rank: 9 } }"
+  ], all_scalars_extra(extra)), "\n") ++ "\n"
+
+def struct_text(updated: Bool) -> String:
+  match updated:
+    case False{}:
+      String.join([
+        "fields { key: \"num\" value { number_value: -12.5 } }",
+        "fields { key: \"flag\" value { bool_value: true } }",
+        "fields { key: \"nil\" value { null_value: NULL_VALUE } }",
+        "fields { key: \"nested\" value { struct_value { fields { key: \"msg\" value { string_value: \"hi\" } } } } }",
+        "fields { key: \"arr\" value { list_value { values { number_value: 42.25 } values { string_value: \"ok\" } } } }"
+      ], "\n") ++ "\n"
+    case True{}:
+      String.join([
+        "fields { key: \"num\" value { number_value: -12.5 } }",
+        "fields { key: \"flag\" value { bool_value: false } }",
+        "fields { key: \"nil\" value { null_value: NULL_VALUE } }",
+        "fields { key: \"nested\" value { struct_value { fields { key: \"msg\" value { string_value: \"hi\" } } } } }",
+        "fields { key: \"arr\" value { list_value { values { number_value: 42.25 } values { string_value: \"ok\" } } } }",
+        "fields { key: \"added\" value { string_value: \"bend\" } }"
+      ], "\n") ++ "\n"
+
 def item_with_count(count: U32) -> String:
   String.join([
     "count: " ++ U32.show(count),
@@ -112,6 +185,7 @@ def write(+dir: String) -> IO(Unit):
     save(dir ++ "/echo.proto", echo())
     save(dir ++ "/tree.proto", tree())
     save(dir ++ "/old.proto", legacy())
+    save(dir ++ "/types.proto", types_schema())
     save(dir ++ "/item.textproto", item_text())
 
 def run(args: List<String>) -> IO(Unit):

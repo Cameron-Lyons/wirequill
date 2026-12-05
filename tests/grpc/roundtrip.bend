@@ -5,11 +5,16 @@ import 0xc8d18670ba37041507e7f53cc7972ec6/src/grpc.bend as G
 import 0xc8d18670ba37041507e7f53cc7972ec6/src/grpcio.bend as Rpc
 import 0xc8d18670ba37041507e7f53cc7972ec6/src/h2io.bend as H2
 import 0xc8d18670ba37041507e7f53cc7972ec6/src/h2.bend as Wire
+import 0xc8d18670ba37041507e7f53cc7972ec6/src/http.bend as Http
 import 0xc8d18670ba37041507e7f53cc7972ec6/src/sys.bend as Sys
 
 def say(ctx: GR.Context, value: S.PB_demo_Value) -> IO(Result<&2, &2, G.GStatus, S.PB_demo_Value>):
   match value:
     case S.PB_demo_Value{13}: IO.pure(Result<&2, &2, G.GStatus, S.PB_demo_Value>, Fail{G.GStatus{7, "denied"}})
+    case S.PB_demo_Value{99}:
+      do IO<Result<&2, &2, G.GStatus, S.PB_demo_Value>>:
+        IO.sleep(500)
+        return Done{S.PB_demo_Value{99}}
     case v: IO.pure(Result<&2, &2, G.GStatus, S.PB_demo_Value>, Done{v})
 
 def list_values(ctx: GR.Context, value: S.PB_demo_Value) -> IO(Result<&2, &2, G.GStatus, List<&2, S.PB_demo_Value>>):
@@ -191,19 +196,223 @@ def live_server_stream(+path: String) -> IO(Unit):
       input => IO.bind(GR.Read<S.PB_demo_Value>, GR.Outcome(S.PB_demo_Value), input, first => acknowledge(first, gate)), 3000)
     check(r)
 
+def check_outcome_status(-A: Data, result: Result<&2, &2, G.GStatus, A>, expected: U32) -> IO(Unit):
+  match result:
+    case Fail{G.GStatus{code, _}}: status_matches(U32.is_eq(code, expected))
+    case Done{_}: IO.die(Unit, 1, "expected RPC error")
+
+def check_rst_table() -> IO(Unit):
+  ok = U32.is_eq(GR.rst_code(0), 13)
+    && U32.is_eq(GR.rst_code(1), 13)
+    && U32.is_eq(GR.rst_code(2), 13)
+    && U32.is_eq(GR.rst_code(3), 13)
+    && U32.is_eq(GR.rst_code(4), 13)
+    && U32.is_eq(GR.rst_code(5), 14)
+    && U32.is_eq(GR.rst_code(6), 13)
+    && U32.is_eq(GR.rst_code(7), 14)
+    && U32.is_eq(GR.rst_code(8), 1)
+    && U32.is_eq(GR.rst_code(9), 13)
+    && U32.is_eq(GR.rst_code(10), 13)
+    && U32.is_eq(GR.rst_code(11), 8)
+    && U32.is_eq(GR.rst_code(12), 7)
+    && U32.is_eq(GR.rst_code(13), 14)
+    && U32.is_eq(GR.rst_code(99), 14)
+  status_matches(ok)
+
+def is_no_deadline(d: GR.Deadline) -> Bool:
+  match d:
+    case GR.NoDeadline{}: True{}
+    case _: False{}
+
+def is_expired(d: GR.Deadline) -> Bool:
+  match d:
+    case GR.Expired{}: True{}
+    case _: False{}
+
+def is_limit(d: GR.Deadline, expected: U32) -> Bool:
+  match d:
+    case GR.Limit{ms}: U32.is_eq(ms, expected)
+    case _: False{}
+
+def check_deadline_parser() -> IO(Unit):
+  ok = is_no_deadline(GR.parse_deadline(None{}))
+    && is_no_deadline(GR.parse_deadline(Some{"bogus"}))
+    && is_expired(GR.parse_deadline(Some{"0H"}))
+    && is_expired(GR.parse_deadline(Some{"0M"}))
+    && is_expired(GR.parse_deadline(Some{"0S"}))
+    && is_expired(GR.parse_deadline(Some{"0m"}))
+    && is_expired(GR.parse_deadline(Some{"0u"}))
+    && is_expired(GR.parse_deadline(Some{"0n"}))
+    && is_limit(GR.parse_deadline(Some{"1n"}), 1)
+    && is_limit(GR.parse_deadline(Some{"250m"}), 250)
+  status_matches(ok)
+
+def zero_timeout_headers(path: String, timeout: String) -> List<&2, Http.Header>:
+  List.append(&2, Http.Header, G.Grpc.call_headers(path, 0), [Http.Header{"grpc-timeout", timeout}])
+
+def has_rst_cancel(evs: List<&2, Wire.H2Ev>) -> Bool:
+  match evs:
+    case Nil{}: False{}
+    case Con{Wire.EvRst{_, 8}, _}: True{}
+    case Con{_, rest}: has_rst_cancel(rest)
+
+def sent_sock(p: Socket & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>) -> Socket:
+  (s, _) = p
+  s
+
+def send_if_any(sock: Socket, bs: List<&2, U32>) -> IO(Socket):
+  match bs:
+    case Nil{}: IO.pure(Socket, sock)
+    case Con{h, t}:
+      do IO<Socket>:
+        p : Socket & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit> <- TCP.send_bytes(sock, Con{h, t})
+        return sent_sock(p)
+
+def report_bool(sock: Socket, report: Chan(Bool), ok: Bool) -> IO(Unit):
+  do IO<Unit>:
+    Socket.close(sock)
+    sent : Result<&1, &1, Bool, Unit> <- Chan.send(Bool, report, ok)
+    return Unit{}
+
+type CancelState is Type:
+  CRead{s: Socket, r: Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>}
+  CTake{s: Socket, taken: Wire.H2Take}
+  CBranch{hit: Bool, s: Socket, out: List<&2, U32>}
+
+def cancel_read_of(p: Socket & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>) -> CancelState:
+  (s, r) = p
+  CRead{s, r}
+
+def cancel_h2_loop(fuel: Nat, +h2: Wire.H2, report: Chan(Bool), st: CancelState) -> IO(Unit):
+  match fuel st:
+    case 0n CRead{s, _}: report_bool(s, report, False{})
+    case 0n CTake{s, _}: report_bool(s, report, False{})
+    case 0n CBranch{_, s, _}: report_bool(s, report, False{})
+    case 1n+f CRead{s, Done{Some{bytes}}}:
+      cancel_h2_loop(f, h2, report, CTake{s, Wire.H2.take(Wire.H2.feed(h2, bytes))})
+    case 1n+f CRead{s, _}:
+      report_bool(s, report, False{})
+    case 1n+f CTake{s, Wire.H2Take{h2_next, out, evs}}:
+      cancel_h2_loop(f, h2_next, report, CBranch{has_rst_cancel(evs), s, out})
+    case 1n+f CBranch{True{}, s, out}:
+      do IO<Unit>:
+        s2 : Socket <- send_if_any(s, out)
+        report_bool(s2, report, True{})
+    case 1n+f CBranch{False{}, s, out}:
+      do IO<Unit>:
+        s2 : Socket <- send_if_any(s, out)
+        p : Socket & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>> <- TCP.recv_bytes(s2, 4096)
+        cancel_h2_loop(f, h2, report, cancel_read_of(p))
+
+def cancel_h2_init(s: Socket, taken: Wire.H2Take, report: Chan(Bool)) -> IO(Unit):
+  match taken:
+    case Wire.H2Take{h2_init, out, _}:
+      do IO<Unit>:
+        s2 : Socket <- send_if_any(s, out)
+        p : Socket & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>> <- TCP.recv_bytes(s2, 4096)
+        cancel_h2_loop(256n, h2_init, report, cancel_read_of(p))
+
+def cancel_h2_accept(acc: Listener & Result<&1, &1, U32 & String, Socket>, report: Chan(Bool)) -> IO(Unit):
+  (l, res) = acc
+  match res:
+    case Fail{_}:
+      do IO<Unit>:
+        Listener.close(l)
+        sent : Result<&1, &1, Bool, Unit> <- Chan.send(Bool, report, False{})
+        return Unit{}
+    case Done{s}:
+      do IO<Unit>:
+        Listener.close(l)
+        cancel_h2_init(s, Wire.H2.take(Wire.H2.new(Wire.H2.cfg(True{}))), report)
+
+def cancel_h2_server(listener: Listener, report: Chan(Bool)) -> IO(Unit):
+  do IO<Unit>:
+    acc : Listener & Result<&1, &1, U32 & String, Socket> <- TCP.accept(listener)
+    cancel_h2_accept(acc, report)
+
+def check_cancel_signal(got: Maybe<&1, Maybe<&1, Bool>>) -> IO(Unit):
+  match got:
+    case Some{Some{True{}}}: IO.pure(Unit, Unit{})
+    case _: IO.die(Unit, 1, "unary timeout did not send RST_STREAM(CANCEL) to server")
+
+def unary_timeout_cancel(+path: String) -> IO(Unit):
+  do IO<Unit>:
+    +report : Chan(Bool) <- Chan.new(Bool, 1)
+    listener : Listener <- IO.try(Listener, Sys.Sys.unix_listen(path, 384))
+    IO.spawn(Unit, cancel_h2_server(listener, report))
+    socket : Socket <- IO.try(Socket, Sys.Sys.unix_connect(path))
+    conn : Chan(H2.H2Msg) <- H2.H2io.client(socket)
+    timed_out : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{99}, 50)
+    check_outcome_status(S.PB_demo_Value, timed_out, 4)
+    observed : Maybe<&1, Maybe<&1, Bool>> <- IO.within(Maybe<&1, Bool>, 2000, Chan.recv(Bool, report))
+    check_cancel_signal(observed)
+
+def reset_one(req: Maybe<&1, H2.H2Req>, code: U32) -> IO(Unit):
+  match req:
+    case None{}: IO.pure(Unit, Unit{})
+    case Some{H2.H2Req{sid, +events, conn}}:
+      do IO<Unit>:
+        first : Maybe<&1, H2.SEv> <- Chan.recv(H2.SEv, events)
+        sent : Result<&1, &1, H2.H2Msg, Unit> <- Chan.send(H2.H2Msg, conn, H2.MReset{sid, code})
+        Chan.close(H2.SEv, events)
+
+def reset_server(codes: List<&2, U32>, +requests: Chan(H2.H2Req)) -> IO(Unit):
+  match codes:
+    case Nil{}: IO.pure(Unit, Unit{})
+    case Con{code, rest}:
+      do IO<Unit>:
+        req : Maybe<&1, H2.H2Req> <- Chan.recv(H2.H2Req, requests)
+        reset_one(req, code)
+        reset_server(rest, requests)
+
+def rst_mapping(+path: String) -> IO(Unit):
+  do IO<Unit>:
+    +requests : Chan(H2.H2Req) <- Chan.new(H2.H2Req, 8)
+    listener : Listener <- IO.try(Listener, Sys.Sys.unix_listen(path, 384))
+    IO.spawn(Unit, H2.H2io.serve(listener, requests))
+    IO.spawn(Unit, reset_server([8, 11, 12, 2, 7], requests))
+    socket : Socket <- IO.try(Socket, Sys.Sys.unix_connect(path))
+    +conn : Chan(H2.H2Msg) <- H2.H2io.client(socket)
+    r_cancel : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{1}, 3000)
+    check_outcome_status(S.PB_demo_Value, r_cancel, 1)
+    r_calm : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{1}, 3000)
+    check_outcome_status(S.PB_demo_Value, r_calm, 8)
+    r_sec : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{1}, 3000)
+    check_outcome_status(S.PB_demo_Value, r_sec, 7)
+    r_int : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{1}, 3000)
+    check_outcome_status(S.PB_demo_Value, r_int, 13)
+    r_refused : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{1}, 3000)
+    check_outcome_status(S.PB_demo_Value, r_refused, 14)
+
 def roundtrip(+path: String) -> IO(Unit):
   do IO<Unit>:
+    check_rst_table()
+    check_deadline_parser()
     l : Listener <- IO.try(Listener, Sys.Sys.unix_listen(path, 384))
     IO.spawn(Unit, GR.serve(~handle, l))
     socket : Socket <- IO.try(Socket, Sys.Sys.unix_connect(path))
     +conn : Chan(H2.H2Msg) <- H2.H2io.client(socket)
     unary : Result<&2, &2, G.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{42}, 3000)
     check(unary)
+    no_deadline : Result<&2, &2, G.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{42}, 0)
+    check(no_deadline)
+    zero_m : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn,
+      zero_timeout_headers(S.PB_demo_Echo.path.Say(), "0m"), G.Grpc.frame([8, 42]))
+    check_status(Rpc.Grpc.single(Rpc.Grpc.answer(zero_m)), 4)
+    zero_s : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn,
+      zero_timeout_headers(S.PB_demo_Echo.path.Say(), "0S"), G.Grpc.frame([8, 42]))
+    check_status(Rpc.Grpc.single(Rpc.Grpc.answer(zero_s)), 4)
     rejection : Result<&2, &2, G.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{13}, 3000)
     denied(rejection)
     stream : Result<&2, &2, G.GStatus, List<&2, S.PB_demo_Value>> <- S.PB_demo_Echo.call.List(conn, S.PB_demo_Value{42}, 3000)
     check_stream(stream)
     live_server_stream(path ++ ".stream")
+    slow_unary : Result<&2, &2, G.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{99}, 50)
+    check_outcome_status(S.PB_demo_Value, slow_unary, 4)
+    after_timeout : Result<&2, &2, G.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{42}, 3000)
+    check(after_timeout)
+    unary_timeout_cancel(path ++ ".cancel")
+    rst_mapping(path ++ ".rst")
     upload : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.call.Collect(conn, [S.PB_demo_Value{12}, S.PB_demo_Value{30}], 3000)
     check(upload)
     bidirectional : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.exchange.Chat(~S.PB_demo_Value, conn, converse, 3000)

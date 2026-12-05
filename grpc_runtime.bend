@@ -13,41 +13,6 @@ def response(-A: Data, parsed: Maybe<&2, A>) -> Result<&2, &2, G.GStatus, A>:
     case Some{value}: Done{value}
     case None{}: Fail{G.GStatus{G.Grpc.internal(), "invalid protobuf response"}}
 
-def responses_step(-A: Data, item: Result<&2, &2, G.GStatus, A>, acc: List<&2, A>) -> Result<&2, &2, G.GStatus, List<&2, A>>:
-  match item:
-    case Fail{st}: Fail{st}
-    case Done{v}: Done{Con{v, acc}}
-
-def responses_go(~A: Data, ~decode: List<&2, U32> -> Maybe<&2, A>, messages: List<&2, List<&2, U32>>,
-  state: Result<&2, &2, G.GStatus, List<&2, A>>) -> Result<&2, &2, G.GStatus, List<&2, A>>:
-  match messages state:
-    case _ Fail{st}: Fail{st}
-    case Nil{} Done{acc}: Done{List.reverse(&2, A, acc)}
-    case Con{msg, rest} Done{acc}:
-      responses_go(~A, ~decode, rest, responses_step(A, response(A, decode(msg)), acc))
-
-def responses(~A: Data, ~decode: List<&2, U32> -> Maybe<&2, A>, messages: List<&2, List<&2, U32>>) ->
-  Result<&2, &2, G.GStatus, List<&2, A>>:
-  responses_go(~A, ~decode, messages, Done{Nil{}})
-
-def client_unary(~A: Data, ~decode: List<&2, U32> -> Maybe<&2, A>, conn: Chan(H2.H2Msg),
-  path: String, request: Maybe<&2, List<&2, U32>>, ms: U32) -> IO(Result<&2, &2, G.GStatus, A>):
-  match request:
-    case None{}: IO.pure(Result<&2, &2, G.GStatus, A>, Fail{G.GStatus{G.Grpc.invalid_argument(), "invalid protobuf request"}})
-    case Some{bytes}:
-      do IO<Result<&2, &2, G.GStatus, A>>:
-        wire : Result<&2, &2, G.GStatus, List<&2, U32>> <- Rpc.Grpc.unary(conn, path, bytes, ms)
-        return Result.bind(&2, &2, G.GStatus, List<&2, U32>, A, wire, msg => response(A, decode(msg)))
-
-def client_stream(~A: Data, ~decode: List<&2, U32> -> Maybe<&2, A>, conn: Chan(H2.H2Msg),
-  path: String, request: Maybe<&2, List<&2, U32>>, ms: U32) -> IO(Result<&2, &2, G.GStatus, List<&2, A>>):
-  match request:
-    case None{}: IO.pure(Result<&2, &2, G.GStatus, List<&2, A>>, Fail{G.GStatus{G.Grpc.invalid_argument(), "invalid protobuf request"}})
-    case Some{bytes}:
-      do IO<Result<&2, &2, G.GStatus, List<&2, A>>>:
-        wire : Result<&2, &2, G.GStatus, List<&2, List<&2, U32>>> <- Rpc.Grpc.stream(conn, path, bytes, ms)
-        return Result.bind(&2, &2, G.GStatus, List<&2, List<&2, U32>>, List<&2, A>, wire, messages => responses(~A, ~decode, messages))
-
 def encoded(bytes: Maybe<&2, List<&2, U32>>) -> Result<&2, &2, G.GStatus, List<&2, U32>>:
   match bytes:
     case None{}: Fail{G.GStatus{G.Grpc.internal(), "invalid protobuf response"}}
@@ -62,42 +27,6 @@ def serve_unary(~A: Data, ~B: Data, ~encode: B -> Maybe<&2, List<&2, U32>>,
       do IO<Unit>:
         answer : Result<&2, &2, G.GStatus, B> <- handle(ctx, value)
         Rpc.Grpc.reply(sink, Result.bind(&2, &2, G.GStatus, B, List<&2, U32>, answer, value => encoded(encode(value))))
-
-def send_one(bytes: Maybe<&2, List<&2, U32>>, sink: Rpc.GSink) -> IO(Maybe<&2, Rpc.GSink>):
-  match bytes:
-    case None{}:
-      do IO<Maybe<&2, Rpc.GSink>>:
-        Rpc.Grpc.finish(sink, G.GStatus{G.Grpc.internal(), "invalid protobuf response"})
-        return None{}
-    case Some{msg}:
-      do IO<Maybe<&2, Rpc.GSink>>:
-        next : Rpc.GSink <- Rpc.Grpc.send(sink, msg)
-        return Some{next}
-
-def send_messages(~A: Data, ~encode: A -> Maybe<&2, List<&2, U32>>, messages: List<&2, A>, sink: Maybe<&2, Rpc.GSink>) -> IO(Unit):
-  match messages sink:
-    case _ None{}: IO.pure(Unit, Unit{})
-    case Nil{} Some{k}: Rpc.Grpc.finish(k, G.GStatus{G.Grpc.ok(), ""})
-    case Con{value, rest} Some{k}:
-      do IO<Unit>:
-        next : Maybe<&2, Rpc.GSink> <- send_one(encode(value), k)
-        send_messages(~A, ~encode, rest, next)
-
-def stream_reply(~A: Data, ~encode: A -> Maybe<&2, List<&2, U32>>,
-  reply: Result<&2, &2, G.GStatus, List<&2, A>>, sink: Rpc.GSink) -> IO(Unit):
-  match reply:
-    case Fail{status}: Rpc.Grpc.finish(sink, status)
-    case Done{messages}: send_messages(~A, ~encode, messages, Some{sink})
-
-def serve_stream(~A: Data, ~B: Data, ~encode: B -> Maybe<&2, List<&2, U32>>,
-  handle: Context -> A -> IO(Result<&2, &2, G.GStatus, List<&2, B>>),
-  ctx: Context, req: Maybe<&2, A>, sink: Rpc.GSink) -> IO(Unit):
-  match req:
-    case None{}: Rpc.Grpc.finish(sink, G.GStatus{G.Grpc.invalid_argument(), "invalid protobuf request"})
-    case Some{value}:
-      do IO<Unit>:
-        answer : Result<&2, &2, G.GStatus, List<&2, B>> <- handle(ctx, value)
-        stream_reply(~B, ~encode, answer, sink)
 
 type Read<-A: Data> is Type:
   Item{value: A, next: Unit -> IO(Read<A>)}
@@ -166,12 +95,29 @@ def http_response(headers: List<&2, Http.Header>, +events: Chan(H2.SEv), respons
       +hs = headers
       http_response_code(G.Grpc.hdr(hs, ":status"), events, hs, ended)
 
+# Map HTTP/2 RST_STREAM error codes (RFC 9113) to gRPC status codes.
+def rst_code(code: U32) -> U32:
+  match code:
+    case 0: 13
+    case 1: 13
+    case 2: 13
+    case 3: 13
+    case 4: 13
+    case 6: 13
+    case 7: 14
+    case 8: 1
+    case 9: 13
+    case 10: 13
+    case 11: 8
+    case 12: 7
+    case _: 14
+
 def feed(+events: Chan(H2.SEv), +side: Bool, rd: G.GRd, event: Maybe<&1, H2.SEv>) -> Cursor:
   match event:
     case Some{H2.SGot{Wire.EvData{_, bytes, fin}}}: Cursor{after_data(events, side, fin), cut(bytes, G.GStep{rd, None{}})}
     case Some{H2.SGot{Wire.EvHeaders{_, hs, fin}}}:
       Cursor{http_response(hs, events, side, fin), Need{rd}}
-    case Some{H2.SGot{Wire.EvRst{_, code}}}: Cursor{Closed{G.GStatus{14, "stream reset: " ++ U32.show(code)}}, Need{rd}}
+    case Some{H2.SGot{Wire.EvRst{_, +code}}}: Cursor{Closed{G.GStatus{rst_code(code), "stream reset: " ++ U32.show(code)}}, Need{rd}}
     case Some{H2.SGone{why}}: Cursor{Closed{G.GStatus{14, why}}, Need{rd}}
     case None{}: Cursor{Closed{G.GStatus{14, "connection closed"}}, Need{rd}}
     case _: Cursor{Source{events, side}, Need{rd}}
@@ -406,15 +352,62 @@ def exchange(~A: Data, ~B: Data, ~C: Data, ~encode: A -> Maybe<&2, List<&2, U32>
     action : IO(Outcome(C)) = IO.bind(Result<&1, &1, H2.H2Msg, Unit>, Outcome(C), Chan.send(H2.H2Msg, conn, H2.MOpen{G.Grpc.call_headers(path, ms), False{}, events}), ok => opening(~C, start, conn, events, slot, ok))
     timed(~C, ms, action, slot, conn, events)
 
+def unary_sent(~A: Data, sent: Result<&1, &1, H2.H2Msg, Unit>, incoming: IO(Read<A>)) -> IO(Outcome(A)):
+  match sent:
+    case Fail{_}: IO.pure(Outcome(A), Fail{G.GStatus{14, "connection closed"}})
+    case Done{_}:
+      IO.bind(Read<A>, Outcome(A), incoming,
+        e => single(~A, e, G.GStatus{13, "expected one response message"}))
+
+def unary_call(~A: Data, ~decode: List<&2, U32> -> Maybe<&2, A>, +conn: Chan(H2.H2Msg),
+  path: String, bytes: List<&2, U32>, +ms: U32) -> IO(Outcome(A)):
+  do IO<Outcome(A)>:
+    +events : Chan(H2.SEv) <- Chan.new(H2.SEv, 256)
+    +slot : Chan(U32) <- Chan.new(U32, 1)
+    start : (U32 -> IO(Outcome(A))) = sid => IO.bind(Result<&1, &1, H2.H2Msg, Unit>, Outcome(A),
+      Chan.send(H2.H2Msg, conn, H2.MSend{sid, Wire.CData{G.Grpc.frame(bytes), True{}}}),
+      sent => unary_sent(~A, sent, read(~A, ~decode, ready(Source{events, True{}}), G.GStatus{13, "invalid protobuf response"})))
+    action : IO(Outcome(A)) = IO.bind(Result<&1, &1, H2.H2Msg, Unit>, Outcome(A),
+      Chan.send(H2.H2Msg, conn, H2.MOpen{G.Grpc.call_headers(path, ms), False{}, events}),
+      ok => opening(~A, start, conn, events, slot, ok))
+    timed(~A, ms, action, slot, conn, events)
+
+def client_unary(~A: Data, ~decode: List<&2, U32> -> Maybe<&2, A>, conn: Chan(H2.H2Msg),
+  path: String, request: Maybe<&2, List<&2, U32>>, ms: U32) -> IO(Result<&2, &2, G.GStatus, A>):
+  match request:
+    case None{}: IO.pure(Result<&2, &2, G.GStatus, A>, Fail{G.GStatus{G.Grpc.invalid_argument(), "invalid protobuf request"}})
+    case Some{bytes}: unary_call(~A, ~decode, conn, path, bytes, ms)
+
 type Call is Data:
   Call{path: String, context: Context, input: Cursor, sink: Rpc.GSink}
 
-def server_timeout(ms: U32, action: IO(Unit), sid: U32, conn: Chan(H2.H2Msg)) -> IO(Unit):
-  match ms:
-    case 0: action
-    case delay:
+type Deadline is Data:
+  NoDeadline{}
+  Expired{}
+  Limit{ms: U32}
+
+def deadline_ms(parsed: Maybe<&2, U32>) -> Deadline:
+  match parsed:
+    case None{}: NoDeadline{}
+    case Some{0}: Expired{}
+    case Some{ms}: Limit{ms}
+
+def parse_deadline(header: Maybe<&2, String>) -> Deadline:
+  match header:
+    case None{}: NoDeadline{}
+    case Some{s}: deadline_ms(G.Grpc.timeout(s))
+
+def run_call(deadline: Deadline, dispatch: Call -> IO(Unit), hs: List<&2, Http.Header>,
+  path: String, input: Cursor, +sid: U32, +conn: Chan(H2.H2Msg)) -> IO(Unit):
+  match deadline:
+    case Expired{}:
+      Rpc.Grpc.finish(Rpc.GSink{sid, conn, False{}}, G.GStatus{G.Grpc.deadline_exceeded(), "deadline exceeded"})
+    case NoDeadline{}:
+      dispatch(Call{path, Context{hs, 0}, input, Rpc.GSink{sid, conn, False{}}})
+    case Limit{+delay}:
       do IO<Unit>:
-        r : Maybe<&1, Unit> <- IO.within(Unit, delay, action)
+        r : Maybe<&1, Unit> <- IO.within(Unit, delay,
+          dispatch(Call{path, Context{hs, delay}, input, Rpc.GSink{sid, conn, False{}}}))
         Rpc.Grpc.expired(r, sid, conn)
 
 def start_call(dispatch: Call -> IO(Unit), +hs: List<&2, Http.Header>, ended: Bool, +events: Chan(H2.SEv),
@@ -422,10 +415,10 @@ def start_call(dispatch: Call -> IO(Unit), +hs: List<&2, Http.Header>, ended: Bo
   match valid:
     case False{}: Rpc.Grpc.put(conn, sid, Wire.CHead{[Http.Header{":status", "415"}], True{}})
     case True{}:
-      +ms = Rpc.Grpc.deadline(G.Grpc.hdr(hs, "grpc-timeout"))
+      deadline = parse_deadline(G.Grpc.hdr(hs, "grpc-timeout"))
       path = Maybe.default(&2, String, G.Grpc.hdr(hs, ":path"), "")
       input : Cursor = ready(after_data(events, False{}, ended))
-      server_timeout(ms, dispatch(Call{path, Context{hs, ms}, input, Rpc.GSink{sid, conn, False{}}}), sid, conn)
+      run_call(deadline, dispatch, hs, path, input, sid, conn)
 
 def accepted(dispatch: Call -> IO(Unit), e: Maybe<&1, H2.SEv>, +events: Chan(H2.SEv), sid: U32, conn: Chan(H2.H2Msg)) -> IO(Unit):
   match e:

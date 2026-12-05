@@ -8,7 +8,7 @@ From the repository root, run `bend build.bend`. The build driver embeds the sup
 
 For an input file named `service.proto` in the current directory and an existing output directory named `generated`, run `protoc -I . --plugin=./build/protoc-gen-wirequill --wirequill_out=generated service.proto`. A requested schema containing a service also produces gRPC bindings.
 
-With `~/wirequill/build` on `PATH`, protoc finds Wirequill automatically and the `--plugin` argument is optional. The build also supplies `protoc-gen-proto` and `protoc-gen-grpc`, so existing `--proto_out` and `--grpc_out` commands work. To try the examples, run `bend tests/fixtures.bend inputs` with an empty `inputs` directory, then use `-I inputs` and either `fixture.proto` or `echo.proto` in the command above.
+With `<repo>/build` on `PATH`, protoc finds Wirequill automatically and the `--plugin` argument is optional. The build also supplies `protoc-gen-proto` and `protoc-gen-grpc`, so existing `--proto_out` and `--grpc_out` commands work. Run `./build/wirequill --version` (`-V`) to print the plugin version or `./build/wirequill --help` (`-h`) for CLI usage; invoking the binary with no arguments runs the `protoc` plugin on `/dev/stdin` and `/dev/stdout`, and unknown CLI arguments print a usage error to stderr and exit non-zero. To try the examples, run `bend tests/fixtures.bend inputs` with an empty `inputs` directory, then use `-I inputs` and either `fixture.proto` or `echo.proto` in the command above.
 
 Generate related root files in one invocation so they share the same Bend types. By default, Wirequill writes `schema.bend` with messages and enums from the proto3 import closure and service stubs for the requested roots. Keep the generated `runtime.bend`, `message_values.bend`, and, for services, `grpc_runtime.bend` beside the schema.
 
@@ -64,7 +64,7 @@ For `rpc Say(Value) returns (Value)` on `demo.Echo`, the client call is `S.PB_de
 | Client streaming | List of requests → one response | Reads requests incrementally and returns one response |
 | Bidirectional | List of requests → ordered list of responses | Reads requests and writes responses incrementally |
 
-For incremental server streaming, call `.stream.Method(~ResultType, conn, request, consume, timeout_ms)`. The consumer receives an `IO(GR.Read<Response>)` and can process the first message while the server is still working. Implement the server method with `.StreamingHandlers` and `.accept_streaming` to send replies through a `GR.Write<Response>`.
+For incremental server streaming, call `.stream.Method(~ResultType, conn, request, consume, timeout_ms)`. The consumer receives an `IO(GR.Read<Response>)` and can process the first message while the server is still working. When a service declares at least one server-streaming RPC, Wirequill also generates `.StreamingHandlers` and `.accept_streaming` so the server can send replies incrementally through a `GR.Write<Response>`.
 
 For an interactive upload or bidirectional call, use `.exchange.Method(~ResultType, conn, interact, timeout_ms)`. The callback receives a `GR.Write<Request>` and an `IO(GR.Read<Response>)`. Sending one message returns the writer for the next send. Finishing with `G.GStatus{0, ""}` closes the request side. A read yields `Item{value, next}`, `End{}`, or `Refused{status}`. The client can receive a reply before sending its next request.
 
@@ -74,7 +74,7 @@ The transport uses cleartext HTTP/2 and supports uncompressed messages up to 4 M
 
 ## Verification
 
-Run `bend test.bend` from the project root to reproduce the CI checks. The runner builds Wirequill, checks the generator and its imports with `--check-only`, and writes the schema fixtures into a temporary directory. It exercises all three plugin names through normal `protoc` discovery and compares two independent generations of the same service byte for byte.
+Run `bend test.bend` from the project root to reproduce the CI checks. The runner builds Wirequill, checks the generator and its imports with `--check-only`, and writes the schema fixtures into a temporary directory. It exercises all three plugin names through normal `protoc` discovery and compares two independent generations of the same service byte for byte. Non-recursive message-only schemas pass `bend <schema>.bend --check-only` with `ALL PROOFS CHECK`; generated service schemas import `grpc_runtime.bend` and the upstream gRPC transport, which relies on foreign C effects in `sys.bend` (`Sys.dup`, `Sys.shutdown`, etc.), so `--check-only` reports `SOME PROOFS FAIL` on those foreign-effect definitions even though the generated service module type-checks and compiles natively.
 
 GitHub Actions runs **Verify Wirequill** on pull requests, merge queues, and pushes to `main` or `master`. The job uses Ubuntu 26.04, installs Clang from the LLVM 23 package channel, and verifies the SHA-256 digests of Bend 2.0.40 and protoc 36.2. The suite has been verified with Clang 23.1.6. [CI workflow](.github/workflows/ci.yml)
 

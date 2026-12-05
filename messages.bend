@@ -207,7 +207,7 @@ def map_value_slot(is_map_val: Bool, number: U32, kind: U32, n: String, target: 
       +ty = M.name(target)
       +name = "f_" ++ M.ident(n)
       read = M.cat(["V.scalar(~", ty, ", ~", ty, ".get, R.child(2, fs), ", ty, ".default())"])
-      write = M.cat(["Con{R.Field{2, ", ty, ".put(", name, ")}, out}"])
+      write = M.cat(["V.emit_field_into(2, ", ty, ".put(", name, "), out)"])
       Slot{name, ty, ty ++ ".default()", read, write, field_bucket(2)}
     case False{}: field_slot(rep, entry, "f_" ++ M.ident(n), number, kind, target, opt, packed)
 
