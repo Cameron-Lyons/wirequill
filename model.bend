@@ -1,7 +1,7 @@
 import Base
 
 type Field is Data:
-  Field{name: String, number: U32, kind: U32, target: String, repeated: Bool, optional: Bool, oneof: Maybe<&2, U32>, packed: Bool}
+  Field{name: String, number: U32, kind: U32, target: String, repeated: Bool, optional: Bool, oneof: Maybe<&2, U32>, packed: Bool, json_name: String}
 
 type Message is Data:
   Message{name: String, fields: List<&2, Field>, oneofs: List<&2, String>, map_entry: Bool}
@@ -42,3 +42,16 @@ def ident(s: String) -> String:
 
 def name(absolute: String) -> String:
   "PB_" ++ ident_go(String.drop(absolute, 1n), "")
+
+def camel_char(+c: U32, cap: Bool) -> U32:
+  is_low = U32.is_ge(c, 97) && U32.is_le(c, 122)
+  Bool.pick(U32, cap && is_low, U32.sub(c, 32), c)
+
+def camel_case_go(s: String, cap: Bool, acc: String) -> String:
+  match s:
+    case SNil{}: String.reverse(acc)
+    case SCon{'_', t}: camel_case_go(t, True{}, acc)
+    case SCon{Chr{c}, t}: camel_case_go(t, False{}, SCon{Chr{camel_char(c, cap)}, acc})
+
+def camel_case(s: String) -> String:
+  camel_case_go(s, False{}, "")

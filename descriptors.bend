@@ -47,6 +47,7 @@ def field(context: FieldScope, v: R.Value) -> W.Checked(M.Field):
     +label : U32 <- W.number(doc, 4, 1)
     +kind : U32 <- W.number(doc, 5, 0)
     target : String <- W.text(doc, 6)
+    +raw_json : String <- W.text(doc, 10)
     +group : Maybe<&2, U32> <- W.maybe_number_at(R.last(9, 0, doc))
     opt : U32 <- W.number(doc, 17, 0)
     opts : W.Doc <- W.sub(doc, 8)
@@ -57,7 +58,8 @@ def field(context: FieldScope, v: R.Value) -> W.Checked(M.Field):
     grouped : Unit <- require_group(valid_group(group, count, repeated, optional), scope, name)
     oneof_index : Maybe<&2, U32> = Bool.pick(Maybe<&2, U32>, optional, None{}, group)
     use_packed : Bool = repeated && packable(kind) && nonzero(packed)
-    return M.Field{name, num, kind, target, repeated, optional, oneof_index, use_packed}
+    json_name : String = Bool.pick(String, String.is_empty(raw_json), M.camel_case(name), raw_json)
+    return M.Field{name, num, kind, target, repeated, optional, oneof_index, use_packed, json_name}
 
 def enum_value(scope: String, v: R.Value) -> W.Checked(M.EnumValue):
   do W.Checked<M.EnumValue>:
@@ -140,7 +142,7 @@ def check_fields_go(xs: List<&2, M.Field>, +scope: String, state: W.Checked(Fiel
   match xs state:
     case _ Fail{msg}: Fail{msg}
     case Nil{} Done{FieldCheck{_, _, groups}}: Done{groups}
-    case Con{M.Field{+name, number, _, _, _, _, group, _}, t} Done{FieldCheck{names, tags, groups}}:
+    case Con{M.Field{+name, number, _, _, _, _, group, _, _}, t} Done{FieldCheck{names, tags, groups}}:
       check_fields_go(t, scope,
         check_field_name(Set.has(names, name), tags, name, U32.show(number), scope, next_group(group, groups)))
 
@@ -326,7 +328,7 @@ def field_references(xs: List<&2, M.Field>, +scope: String, state: W.Checked(Map
   match xs state:
     case _ Fail{msg}: Fail{msg}
     case Nil{} Done{types}: Done{types}
-    case Con{M.Field{name, _, +kind, target, _, _, _, _}, t} Done{types}:
+    case Con{M.Field{name, _, +kind, target, _, _, _, _, _}, t} Done{types}:
       is_ref = U32.is_eq(kind, 11) || U32.is_eq(kind, 14)
       field_references(t, scope, field_ref_step(is_ref, types, target, kind, scope, name))
 

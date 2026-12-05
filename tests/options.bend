@@ -29,8 +29,8 @@ def is_fail(r: W.Checked(Opt.Options), expected: String) -> Bool:
 def main() -> IO(Unit):
   do IO<Unit>:
     check(is_ok(Opt.parse(""), "schema", False{}, None{}), "empty options failed")
-    check(is_ok(Opt.parse("runtime_package=cameron-lyons-wirequill@0.2.0.0"), "schema", False{},
-      Some{"cameron-lyons-wirequill@0.2.0.0"}), "valid 4-part runtime_package failed")
+    check(is_ok(Opt.parse("runtime_package=cameron-lyons-wirequill@1.0.0.0"), "schema", False{},
+      Some{"cameron-lyons-wirequill@1.0.0.0"}), "valid 4-part runtime_package failed")
     check(is_ok(Opt.parse("module=orders,preserve_unknown,runtime_package=0x0123456789abcdef0123456789abcdef"),
       "orders", True{}, Some{"0x0123456789abcdef0123456789abcdef"}), "valid hex runtime_package combined failed")
     check(is_ok(Opt.parse("runtime_package=a@0.0.0.0"), "schema", False{}, Some{"a@0.0.0.0"}), "minimal named package failed")
@@ -53,3 +53,4 @@ def main() -> IO(Unit):
     check(is_fail(Opt.parse("module=h2_conn"), "support file"), "accepted reserved h2_conn module")
     check(is_fail(Opt.parse("module=transport"), "support file"), "accepted reserved transport module")
     check(is_fail(Opt.parse("module=grpc_runtime"), "support file"), "accepted reserved grpc_runtime module")
+    check(is_fail(Opt.parse("module=json_runtime"), "support file"), "accepted reserved json_runtime module")

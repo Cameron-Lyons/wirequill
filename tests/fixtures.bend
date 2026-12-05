@@ -186,6 +186,55 @@ def item_with_count(count: U32) -> String:
 def item_text() -> String:
   item_with_count(0)
 
+def wkt_schema() -> String:
+  String.join([
+    "syntax = \"proto3\";",
+    "package wkt;",
+    "import \"google/protobuf/timestamp.proto\";",
+    "import \"google/protobuf/duration.proto\";",
+    "import \"google/protobuf/struct.proto\";",
+    "import \"google/protobuf/field_mask.proto\";",
+    "import \"google/protobuf/empty.proto\";",
+    "import \"google/protobuf/wrappers.proto\";",
+    "",
+    "enum Color {",
+    "  COLOR_UNSPECIFIED = 0;",
+    "  RED = 1;",
+    "  GREEN = 2;",
+    "}",
+    "",
+    "message Bundle {",
+    "  google.protobuf.Timestamp ts = 1;",
+    "  google.protobuf.Duration dur = 2;",
+    "  google.protobuf.Struct st = 3;",
+    "  google.protobuf.Value val = 4;",
+    "  google.protobuf.ListValue lv = 5;",
+    "  google.protobuf.FieldMask mask = 6;",
+    "  google.protobuf.Empty emp = 7;",
+    "  google.protobuf.DoubleValue w_double = 8;",
+    "  google.protobuf.FloatValue w_float = 9;",
+    "  google.protobuf.Int64Value w_int64 = 10;",
+    "  google.protobuf.UInt64Value w_uint64 = 11;",
+    "  google.protobuf.Int32Value w_int32 = 12;",
+    "  google.protobuf.UInt32Value w_uint32 = 13;",
+    "  google.protobuf.BoolValue w_bool = 14;",
+    "  google.protobuf.StringValue w_string = 15;",
+    "  google.protobuf.BytesValue w_bytes = 16;",
+    "  string custom_field = 17 [json_name = \"myCustomName\"];",
+    "  Color color = 18;",
+    "  repeated Color colors = 19;",
+    "  optional int32 opt_int = 20;",
+    "  oneof pick {",
+    "    string text_pick = 21;",
+    "    int32 num_pick = 22;",
+    "    google.protobuf.Value val_pick = 23;",
+    "  }",
+    "  map<string, int64> counts = 24;",
+    "  map<bool, string> flags = 25;",
+    "  map<int32, Color> by_code = 26;",
+    "}"
+  ], "\n") ++ "\n"
+
 def save(path: String, contents: String) -> IO(Unit):
   do IO<Unit>:
     file : File <- IO.try(File, File.open(path, "x"))
@@ -202,6 +251,7 @@ def write(+dir: String) -> IO(Unit):
     save(dir ++ "/tree.proto", tree())
     save(dir ++ "/old.proto", legacy())
     save(dir ++ "/types.proto", types_schema())
+    save(dir ++ "/wkt.proto", wkt_schema())
     save(dir ++ "/item.textproto", item_text())
 
 def run(args: List<String>) -> IO(Unit):

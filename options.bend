@@ -11,6 +11,7 @@ def module_name(+s: String) -> W.Checked(String):
   +lower = String.to_lower(s)
   reserved = String.eq(lower, "runtime")
     || String.eq(lower, "message_values")
+    || String.eq(lower, "json_runtime")
     || String.eq(lower, "grpc_runtime")
     || String.eq(lower, "hpack")
     || String.eq(lower, "h2_wire")

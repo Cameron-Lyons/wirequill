@@ -21,17 +21,20 @@ def request(fields: W.Doc) -> W.Checked(D.Schema):
   D.request([text_field(1, "api.proto"), legacy, file])
 
 def grouped(real: U32) -> W.Checked(D.Schema):
-  selected = object_field(2, [text_field(1, "selected"), number_field(3, 1), number_field(5, 8), number_field(9, real)])
-  count = object_field(2, [text_field(1, "count"), number_field(3, 2), number_field(5, 13), number_field(9, 1), number_field(17, 1)])
+  selected = object_field(2, [text_field(1, "selected_flag"), number_field(3, 1), number_field(5, 8), number_field(9, real)])
+  count = object_field(2, [text_field(1, "item_count"), number_field(3, 2), number_field(5, 13), number_field(9, 1), number_field(17, 1), text_field(10, "customCount")])
   choice = object_field(8, [text_field(1, "choice")])
-  synthetic = object_field(8, [text_field(1, "_count")])
+  synthetic = object_field(8, [text_field(1, "_item_count")])
   # Singular package fields follow the ordinary last-occurrence rule.
   request([text_field(2, "earlier"), text_field(2, "api.types"), object_field(4, [text_field(1, "Item"), selected, count, choice, synthetic])])
 
 def kept_groups(r: W.Checked(D.Schema)) -> Bool:
   match r:
-    case Done{D.Schema{[M.Message{name, [M.Field{first, 1, 8, _, _, False{}, Some{0}, _}, M.Field{second, 2, 13, _, _, True{}, None{}, _}], [group], False{}}], Nil{}, Nil{}}}:
-      String.eq(name, ".api.types.Item") && String.eq(first, "selected") && String.eq(second, "count") && String.eq(group, "choice")
+    case Done{D.Schema{[M.Message{name, [M.Field{first, 1, 8, _, _, False{}, Some{0}, _, j1}, M.Field{second, 2, 13, _, _, True{}, None{}, _, j2}], [group], False{}}], Nil{}, Nil{}}}:
+      String.eq(name, ".api.types.Item")
+        && String.eq(first, "selected_flag") && String.eq(j1, "selectedFlag")
+        && String.eq(second, "item_count") && String.eq(j2, "customCount")
+        && String.eq(group, "choice")
     case _: False{}
 
 def unsupported_type() -> W.Checked(D.Schema):

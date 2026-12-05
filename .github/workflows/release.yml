@@ -16,7 +16,7 @@ jobs:
   build-linux:
     name: Build & Test (linux-x86_64)
     runs-on: ubuntu-26.04
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       CC: clang-23
       BEND_NO_TELEMETRY: '1'
@@ -25,7 +25,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Install Clang 23 and Python venv
+      - name: Install Clang 23, Python venv, and OpenSSL
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSL --retry 3 -o llvm.asc https://apt.llvm.org/llvm-snapshot.gpg.key
@@ -34,8 +34,9 @@ jobs:
           echo 'deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/resolute/ llvm-toolchain-resolute-23 main' \
             | sudo tee /etc/apt/sources.list.d/llvm-23.list > /dev/null
           sudo apt-get -o Acquire::Retries=3 update
-          sudo apt-get install -y --no-install-recommends clang-23 python3-venv
+          sudo apt-get install -y --no-install-recommends clang-23 python3-venv openssl
           "$CC" --version
+          openssl version
 
       - name: Install pinned compilers
         working-directory: ${{ runner.temp }}
@@ -58,7 +59,27 @@ jobs:
           BEND_HOME: ${{ runner.temp }}/bend
         run: bend test.bend
 
-      - name: External gRPC interop test (Python grpcio)
+      - name: Proof-check pure modules (--check-only)
+        shell: bash
+        env:
+          BEND_HOME: ${{ runner.temp }}/bend
+        run: |
+          set -euo pipefail
+          for mod in main.bend runtime.bend message_values.bend json_runtime.bend hpack.bend h2_wire.bend options.bend tests/fuzz.bend tests/benchmark.bend; do
+            echo "Checking ${mod}..."
+            bend "${mod}" --check-only
+          done
+
+      - name: Adversarial fuzz and property tests
+        shell: bash
+        env:
+          BEND_HOME: ${{ runner.temp }}/bend
+        run: |
+          set -euo pipefail
+          bend tests/fuzz.bend -o "${RUNNER_TEMP}/wirequill-fuzz"
+          "${RUNNER_TEMP}/wirequill-fuzz"
+
+      - name: External gRPC (h2c/h2s/mTLS/gzip/limits/GOAWAY) & ProtoJSON interop (Python grpcio)
         shell: bash
         env:
           BEND_HOME: ${{ runner.temp }}/bend
@@ -66,7 +87,7 @@ jobs:
           set -euo pipefail
           python3 -m venv "${RUNNER_TEMP}/grpc-venv"
           "${RUNNER_TEMP}/grpc-venv/bin/pip" install --quiet grpcio grpcio-tools
-          "${RUNNER_TEMP}/grpc-venv/bin/python" tests/grpc_interop.py
+          "${RUNNER_TEMP}/grpc-venv/bin/python" -u tests/grpc_interop.py
 
       - name: Package Linux x86_64 release tarball
         shell: bash
@@ -85,7 +106,7 @@ jobs:
           ln -s wirequill "$STAGE/protoc-gen-wirequill"
           ln -s wirequill "$STAGE/protoc-gen-proto"
           ln -s wirequill "$STAGE/protoc-gen-grpc"
-          install -m 0644 LICENSE README.md "$STAGE/"
+          install -m 0644 LICENSE README.md THIRD_PARTY_NOTICES.md "$STAGE/"
           tar -C "${RUNNER_TEMP}/release" -czf "${DIST}/${PKG}.tar.gz" "$PKG"
           tar -tzvf "${DIST}/${PKG}.tar.gz"
 
@@ -97,7 +118,7 @@ jobs:
   build-macos:
     name: Build & Test (darwin-arm64)
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
       CC: clang
       BEND_NO_TELEMETRY: '1'
@@ -128,6 +149,26 @@ jobs:
           BEND_HOME: ${{ runner.temp }}/bend
         run: bend test.bend
 
+      - name: Proof-check pure modules (--check-only)
+        shell: bash
+        env:
+          BEND_HOME: ${{ runner.temp }}/bend
+        run: |
+          set -euo pipefail
+          for mod in main.bend runtime.bend message_values.bend json_runtime.bend hpack.bend h2_wire.bend options.bend tests/fuzz.bend tests/benchmark.bend; do
+            echo "Checking ${mod}..."
+            bend "${mod}" --check-only
+          done
+
+      - name: Adversarial fuzz and property tests
+        shell: bash
+        env:
+          BEND_HOME: ${{ runner.temp }}/bend
+        run: |
+          set -euo pipefail
+          bend tests/fuzz.bend -o "${RUNNER_TEMP}/wirequill-fuzz"
+          "${RUNNER_TEMP}/wirequill-fuzz"
+
       - name: Package macOS arm64 release tarball
         shell: bash
         env:
@@ -146,7 +187,7 @@ jobs:
           ln -s wirequill "$STAGE/protoc-gen-wirequill"
           ln -s wirequill "$STAGE/protoc-gen-proto"
           ln -s wirequill "$STAGE/protoc-gen-grpc"
-          install -m 0644 LICENSE README.md "$STAGE/"
+          install -m 0644 LICENSE README.md THIRD_PARTY_NOTICES.md "$STAGE/"
           tar -C "${RUNNER_TEMP}/release" -czf "${DIST}/${PKG}.tar.gz" "$PKG"
           tar -tzvf "${DIST}/${PKG}.tar.gz"
 

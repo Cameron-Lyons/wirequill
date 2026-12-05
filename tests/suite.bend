@@ -59,6 +59,7 @@ def check_listing(dir: String, result: U32 & (String & String)) -> IO(Unit):
     "h2_conn.bend",
     "h2_wire.bend",
     "hpack.bend",
+    "json_runtime.bend",
     "message_values.bend",
     "runtime.bend",
     "schema.bend",
@@ -104,9 +105,9 @@ def check_cli_ok(+expected: String, exact: Bool, status: U32 & (String & String)
 def check_cli() -> IO(Unit):
   do IO<Unit>:
     v1 : U32 & (String & String) <- Host.run("build/wirequill", ["--version"], "", 10000)
-    check_cli_ok("wirequill 0.2.0\n", True{}, v1)
+    check_cli_ok("wirequill 1.0.0\n", True{}, v1)
     v2 : U32 & (String & String) <- Host.run("build/wirequill", ["-V"], "", 10000)
-    check_cli_ok("wirequill 0.2.0\n", True{}, v2)
+    check_cli_ok("wirequill 1.0.0\n", True{}, v2)
     h1 : U32 & (String & String) <- Host.run("build/wirequill", ["--help"], "", 10000)
     check_cli_ok("protoc", False{}, h1)
     h2 : U32 & (String & String) <- Host.run("build/wirequill", ["-h"], "", 10000)
@@ -132,6 +133,7 @@ def messages(+bend: String, +protoc: String, +work: String, +fixtures: String) -
     absent(dir ++ "/effs/transport.c")
     equal_files("runtime.bend", dir ++ "/runtime.bend")
     equal_files("message_values.bend", dir ++ "/message_values.bend")
+    equal_files("json_runtime.bend", dir ++ "/json_runtime.bend")
     Host.command(bend, [dir ++ "/schema.bend", "--check-only"])
     Host.command(protoc, [plugin, include, "--wirequill_out=" ++ types_dir, "--wirequill_opt=module=types", "types.proto"])
     Host.command(protoc, [plugin, include, "--wirequill_out=" ++ types_dir, "--wirequill_opt=module=types_keep,preserve_unknown", "types.proto"])
@@ -167,24 +169,28 @@ def negative(+protoc: String, +fixtures: String, +dir: String) -> IO(Unit):
 def check_runtime_package(+protoc: String, +fixtures: String, +msg_dir: String, +rpc_dir: String) -> IO(Unit):
   +plugin : String = "--plugin=build/protoc-gen-wirequill"
   +include = "-I" ++ fixtures
-  +pkg : String = "cameron-lyons-wirequill@0.2.0.0"
+  +pkg : String = "cameron-lyons-wirequill@1.0.0.0"
   +hash_pkg : String = "0x0123456789abcdef0123456789abcdef"
   do IO<Unit>:
     Host.command(protoc, [plugin, include, "--wirequill_out=" ++ msg_dir, "--wirequill_opt=runtime_package=" ++ pkg, "fixture.proto"])
     absent(msg_dir ++ "/runtime.bend")
     absent(msg_dir ++ "/message_values.bend")
+    absent(msg_dir ++ "/json_runtime.bend")
     absent(msg_dir ++ "/grpc_runtime.bend")
     absent(msg_dir ++ "/h2_conn.bend")
     absent(msg_dir ++ "/effs/transport.c")
     +msg_src : String <- Host.read_text(msg_dir ++ "/schema.bend")
     require(String.contains(msg_src, "import " ++ pkg ++ "/runtime.bend as R\n"), "Missing package runtime import")
     require(String.contains(msg_src, "import " ++ pkg ++ "/message_values.bend as V\n"), "Missing package message_values import")
+    require(String.contains(msg_src, "import " ++ pkg ++ "/json_runtime.bend as J\n"), "Missing package json_runtime import")
     require(Bool.not(String.contains(msg_src, "import ./runtime.bend")), "Unexpected relative runtime import")
+    require(Bool.not(String.contains(msg_src, "import ./json_runtime.bend")), "Unexpected relative json_runtime import")
     require(Bool.not(String.contains(msg_src, "grpc_runtime.bend")), "Unexpected grpc_runtime import in message-only schema")
     Host.command(protoc, [plugin, include, "--wirequill_out=" ++ rpc_dir,
       "--wirequill_opt=module=rpc_pkg,runtime_package=" ++ hash_pkg, "echo.proto"])
     absent(rpc_dir ++ "/runtime.bend")
     absent(rpc_dir ++ "/message_values.bend")
+    absent(rpc_dir ++ "/json_runtime.bend")
     absent(rpc_dir ++ "/grpc_runtime.bend")
     absent(rpc_dir ++ "/hpack.bend")
     absent(rpc_dir ++ "/h2_wire.bend")
@@ -194,6 +200,7 @@ def check_runtime_package(+protoc: String, +fixtures: String, +msg_dir: String, 
     +rpc_src : String <- Host.read_text(rpc_dir ++ "/rpc_pkg.bend")
     require(String.contains(rpc_src, "import " ++ hash_pkg ++ "/runtime.bend as R\n"), "Missing hash package runtime import")
     require(String.contains(rpc_src, "import " ++ hash_pkg ++ "/message_values.bend as V\n"), "Missing hash package message_values import")
+    require(String.contains(rpc_src, "import " ++ hash_pkg ++ "/json_runtime.bend as J\n"), "Missing hash package json_runtime import")
     require(String.contains(rpc_src, "import " ++ hash_pkg ++ "/grpc_runtime.bend as GR\n"), "Missing hash package grpc_runtime import")
     require(String.contains(rpc_src, "import " ++ hash_pkg ++ "/h2_conn.bend as H2\n"), "Missing hash package h2_conn import")
     require(Bool.not(String.contains(rpc_src, "import ./grpc_runtime.bend")), "Unexpected relative grpc_runtime import")
@@ -308,6 +315,15 @@ def generate_tls_certs(+certs: String) -> IO(Unit):
       "-CA", certs ++ "/other_ca.pem", "-CAkey", certs ++ "/other_ca.key", "-CAcreateserial",
       "-days", "2", "-extfile", certs ++ "/client.ext", "-out", certs ++ "/other_client.pem"])
 
+def run_json_tests(+bend: String, +protoc: String, +work: String, +fixtures: String) -> IO(Unit):
+  +json_dir = work ++ "/json"
+  +plugin : String = "--plugin=build/protoc-gen-wirequill"
+  +include = "-I" ++ fixtures
+  do IO<Unit>:
+    Host.command(protoc, [plugin, include, "--wirequill_out=" ++ json_dir, "--wirequill_opt=module=wkt", "wkt.proto"])
+    Host.command(protoc, [plugin, include, "--wirequill_out=" ++ json_dir, "--wirequill_opt=module=types", "types.proto"])
+    generated_test_with(bend, "tests/proto/json_roundtrip.bend", "json_roundtrip.bend", json_dir, work ++ "/json-test", Nil{}, 60000)
+
 def run_proto_tests(+bend: String, +protoc: String, +work: String, +fixtures: String) -> IO(Unit):
   +tree = work ++ "/recursive"
   +compat = work ++ "/compat"
@@ -317,6 +333,7 @@ def run_proto_tests(+bend: String, +protoc: String, +work: String, +fixtures: St
   +pkg_rpc = work ++ "/pkg-rpc"
   do IO<Unit>:
     messages(bend, protoc, work, fixtures)
+    run_json_tests(bend, protoc, work, fixtures)
     generate(protoc, "proto", fixtures, tree, ["tree.proto"])
     generated_test(bend, "tests/recursive/roundtrip.bend", tree, work ++ "/tree-test", Nil{})
     compatibility(bend, protoc, fixtures, compat, work ++ "/compat-test")
@@ -348,7 +365,7 @@ def suite(+work: String) -> IO(Unit):
     +bend : String <- Host.tool("BEND", "bend")
     +protoc : String <- Host.tool("PROTOC", "protoc")
     Host.command("mkdir", [
-      fixtures, work ++ "/messages", work ++ "/types", work ++ "/struct",
+      fixtures, work ++ "/messages", work ++ "/types", work ++ "/struct", work ++ "/json",
       work ++ "/recursive", work ++ "/grpc", work ++ "/grpc-v1", work ++ "/certs",
       work ++ "/rpc-repeat", work ++ "/errors", work ++ "/compat", work ++ "/large",
       work ++ "/pkg-msg", work ++ "/pkg-rpc"
