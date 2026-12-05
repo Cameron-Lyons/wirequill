@@ -22,7 +22,7 @@ def main() -> IO(Unit):
     tmp : U32 & (String & String) <- Host.run("mktemp", ["-d"], "", 10000)
     +work : String <- temporary_dir(tmp)
     result : Result<&1, &1, U32 & String, U32 & (String & String)> <-
-      Process.run(bend, ["tests/suite.bend", work], "", 1048576, 600000)
+      Process.run(bend, ["tests/suite.bend", work], "", 1048576, 1200000)
     Host.command("rm", ["-r", "--", work])
     status : U32 & (String & String) <- IO.pass(U32 & (String & String), result)
     report(status)

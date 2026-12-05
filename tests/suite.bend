@@ -376,11 +376,11 @@ def suite(+work: String) -> IO(Unit):
     Host.command(bend, ["tests/descriptors.bend"])
     Host.command(bend, ["tests/runtime.bend", "-o", work ++ "/runtime-test"])
     Host.command(work ++ "/runtime-test", Nil{})
-    t_proto : Chan(Unit) <- IO.fork(Unit, run_proto_tests(bend, protoc, work, fixtures))
-    t_grpc : Chan(Unit) <- IO.fork(Unit, run_grpc_roundtrip(bend, protoc, work, fixtures))
+    # Run integration groups sequentially so concurrent Bend + C compiles do not
+    # exhaust RAM or thrash CPU on smaller CI runners (e.g., 7 GiB macOS).
+    run_proto_tests(bend, protoc, work, fixtures)
+    run_grpc_roundtrip(bend, protoc, work, fixtures)
     run_grpc_v1(bend, protoc, work, fixtures)
-    IO.join(Unit, t_grpc)
-    IO.join(Unit, t_proto)
     IO.print("Protobuf interoperability, gRPC transport, and plugin error tests passed.")
 
 def launch(args: List<String>) -> IO(Unit):

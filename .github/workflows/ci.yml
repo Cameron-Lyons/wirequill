@@ -96,7 +96,7 @@ jobs:
   verify-macos:
     name: Verify Wirequill (darwin-arm64)
     runs-on: macos-15
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       CC: clang
       BEND_NO_TELEMETRY: '1'

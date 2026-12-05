@@ -10,8 +10,15 @@ def tool(env: String, fallback: String) -> IO(String):
     r : Result<&1, &1, U32 & String, String> <- IO.get_env(env)
     return non_empty(Result.default(&1, &1, U32 & String, String, r, ""), fallback)
 
-def run(program: String, args: List<String>, input: String, timeout_ms: U32) -> IO(U32 & (String & String)):
-  IO.try(U32 & (String & String), Process.run(program, args, input, 4194304, timeout_ms))
+def run_result(program: String, r: Result<&1, &1, U32 & String, U32 & (String & String)>) -> IO(U32 & (String & String)):
+  match r:
+    case Done{v}: IO.pure(U32 & (String & String), v)
+    case Fail{(code, msg)}: IO.die(U32 & (String & String), code, program ++ ": " ++ msg)
+
+def run(+program: String, args: List<String>, input: String, timeout_ms: U32) -> IO(U32 & (String & String)):
+  do IO<U32 & (String & String)>:
+    r : Result<&1, &1, U32 & String, U32 & (String & String)> <- Process.run(program, args, input, 4194304, timeout_ms)
+    run_result(program, r)
 
 def checked(program: String, result: U32 & (String & String)) -> IO(Unit):
   match result:
@@ -21,7 +28,7 @@ def checked(program: String, result: U32 & (String & String)) -> IO(Unit):
 
 def command(+program: String, args: List<String>) -> IO(Unit):
   do IO<Unit>:
-    result : U32 & (String & String) <- run(program, args, "", 300000)
+    result : U32 & (String & String) <- run(program, args, "", 600000)
     checked(program, result)
 
 def finish_read(got: File & Result<&1, &1, U32 & String, String>) -> IO(String):
