@@ -1,11 +1,9 @@
-# Wirequill HTTP/2 (RFC 9113) pure framing, flow-control, and stream state machine.
 # Adapted from bend-kube-runtime (MIT License, Copyright (c) 2026 Hung-Han (Henry) Chen),
 # with RFC 9113 section 5.1 closed/reset-stream tracking, graceful GOAWAY draining,
 # client PING ACK events, TLS :scheme normalization, and tail-recursive large-payload ops.
 import Base
 import ./hpack.bend as Hp
 
-# Error codes (RFC 9113 section 7).
 def H2.no_error() -> U32:
   0
 
@@ -36,7 +34,6 @@ def H2.compression_error() -> U32:
 def H2.enhance_your_calm() -> U32:
   11
 
-# Tail-recursive byte list utilities (safe for >4 MiB payloads without stack overflow).
 def H2.len_go(bs: List<&2, U32>, acc: U32) -> U32:
   match bs:
     case Nil{}: acc
@@ -67,15 +64,11 @@ def H2.concat_bytes_rev(chunks: List<&2, List<&2, U32>>, acc: List<&2, U32>) -> 
     case Nil{}: acc
     case Con{bs, t}: H2.concat_bytes_rev(t, List.reverse.go(&2, U32, List.reverse(&2, U32, bs), acc))
 
-# Concatenate chunks stored in reverse order (newest first) into forward byte order.
 def H2.concat_rev_chunks(rev_chunks: List<&2, List<&2, U32>>) -> List<&2, U32>:
   H2.concat_bytes_rev(rev_chunks, Nil{})
 
 def H2.concat_bytes(chunks: List<&2, List<&2, U32>>) -> List<&2, U32>:
   H2.concat_bytes_rev(List.reverse(&2, List<&2, U32>, chunks), Nil{})
-
-# Frames
-# ------
 
 type Frame is Data:
   Frame{ty: U32, flags: U32, sid: U32, payload: List<&2, U32>}
@@ -90,19 +83,14 @@ def H2.get32(bs: List<&2, U32>) -> U32:
       U32.or(U32.shln(a, 24n), U32.or(U32.shln(b, 16n), U32.or(U32.shln(c, 8n), d)))
     case _: 0
 
-# A frame's bytes: its 9-byte header, then its payload.
 def H2.frame(+ty: U32, +flags: U32, +sid: U32, payload: List<&2, U32>) -> List<&2, U32>:
   +p = payload
   +n = H2.len(p)
   Con{U32.shrn(n, 16n), Con{U32.and(U32.shrn(n, 8n), 255), Con{U32.and(n, 255), Con{ty, Con{flags,
     H2.be32(U32.and(sid, 2147483647), p)}}}}}
 
-# Client connection preface: "PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".
 def H2.preface() -> List<&2, U32>:
   [80, 82, 73, 32, 42, 32, 72, 84, 84, 80, 47, 50, 46, 48, 13, 10, 13, 10, 83, 77, 13, 10, 13, 10]
-
-# Reading frames (byte-at-a-time streaming automaton)
-# ---------------------------------------------------
 
 type FRd is Data:
   FPre{left: List<&2, U32>}
@@ -179,9 +167,6 @@ def H2.rd_go(bs: List<&2, U32>, ev: FStep, +max: U32, out: List<&2, Frame>) -> F
 def H2.read(rd: FRd, bs: List<&2, U32>, +max: U32) -> FFed:
   H2.rd_go(bs, FStep{rd, None{}}, max, Nil{})
 
-# Connection configuration and state
-# ----------------------------------
-
 type H2Cfg is Data:
   H2Cfg{server: Bool, tls: Bool, max_frame: U32, init: U32, cwin: U32, max_streams: U32, list_cap: U32}
 
@@ -206,10 +191,6 @@ type H2Ev is Data:
   EvPingAck{data: List<&2, U32>}
   EvFatal{code: U32, why: String}
 
-# reset_sids remembers up to 256 recently locally-reset stream IDs so late
-# HEADERS/DATA/RST_STREAM/WINDOW_UPDATE frames are ignored per RFC 9113 s5.1.
-# draining is True after a graceful GOAWAY: new streams are rejected while
-# existing open streams drain to completion, after which dead becomes True.
 type H2 is Data:
   H2{cfg: H2Cfg, peer: H2Peer, rd: FRd, dec: Hp.HDec, enc: Hp.HEnc, csw: U32, crused: U32,
     streams: List<&2, Strm>, reset_sids: List<&2, U32>, cont: Maybe<&2, HCont>,
@@ -268,9 +249,6 @@ def H2.new(cfg: H2Cfg) -> H2:
         Hp.Hp.dec_new(4096, cap), Hp.Hp.enc_new(4096, True{}), 65535, 0, Nil{}, Nil{}, None{}, 0,
         H2.next_first(server), False{}, False{}, H2.start(H2Cfg{server, tls, mf, init, cwin, ms, cap}), Nil{}}
 
-# Reset stream ID tracking (bounded FIFO of 256 entries)
-# ------------------------------------------------------
-
 def H2.sid_in(xs: List<&2, U32>, +sid: U32) -> Bool:
   match xs:
     case Nil{}: False{}
@@ -298,9 +276,6 @@ def H2.with_reset(c: H2, sid: U32) -> H2:
   match c:
     case H2{cfg, peer, rd, dec, enc, csw, crused, ss, rs, cont, last, next, draining, dead, out, evs}:
       H2{cfg, peer, rd, dec, enc, csw, crused, ss, H2.note_reset(rs, sid), cont, last, next, draining, dead, out, evs}
-
-# Fields & accessors
-# ------------------
 
 def H2.s_id(s: Strm) -> U32:
   match s:
@@ -402,7 +377,6 @@ def H2.was_opened_go(is_mine: Bool, +sid: U32, last: U32, next: U32) -> Bool:
 def H2.was_opened(+c: H2, +sid: U32) -> Bool:
   Bool.not(U32.is_zero(sid)) && H2.was_opened_go(H2.mine(sid, H2.server(c)), sid, H2.last_of(c), H2.next_of(c))
 
-# A connection error: GOAWAY with code, application notified, connection closed.
 def H2.fail(c: H2, +code: U32, +why: String) -> H2:
   match c:
     case H2{cfg, peer, rd, dec, enc, csw, crused, ss, rs, cont, +last, next, draining, dead, out, evs}:
@@ -413,9 +387,6 @@ def H2.fail(c: H2, +code: U32, +why: String) -> H2:
           H2{cfg, peer, rd, dec, enc, csw, crused, ss, rs, cont, last, next, True{}, True{},
             Con{H2.frame(7, 0, 0, H2.be32(last, H2.be32(code, Hp.Hp.bytes(why)))), out},
             Con{EvFatal{code, why}, evs}}
-
-# Streams
-# -------
 
 def H2.s_get(ss: List<&2, Strm>, +sid: U32) -> Maybe<&2, Strm>:
   match ss:
@@ -444,9 +415,6 @@ def H2.s_count(ss: List<&2, Strm>, +server: Bool) -> U32:
 def H2.s_done(s: Strm) -> Bool:
   match s:
     case Strm{_, _, _, le, re, q}: le && re && List.is_empty(&2, Chunk, q)
-
-# Sending
-# -------
 
 def H2.hty(first: Bool) -> U32:
   match first:
@@ -591,9 +559,6 @@ def H2.flush(c: H2) -> H2:
       H2.f_fin(H2{cfg, peer, rd, dec, enc, csw, crused, ss, rs, cont, last, next, draining, dead, out, evs},
         H2.f_go(ss, FEv{csw, enc, H2.peer_mf(peer), out, Nil{}}))
 
-# Receiving
-# ---------
-
 def H2.with_dec(c: H2, d: Hp.HDec) -> H2:
   match c:
     case H2{cfg, peer, rd, _, enc, csw, crused, ss, rs, cont, last, next, draining, dead, out, evs}:
@@ -652,12 +617,10 @@ def H2.cfg_mf(cfg: H2Cfg) -> U32:
   match cfg:
     case H2Cfg{_, _, mf, _, _, _, _}: mf
 
-# Resets sid: sends RST_STREAM, removes stream, records sid in reset_sids, notifies app.
 def H2.rst(+c: H2, +sid: U32, +code: U32) -> H2:
   H2.ev1(H2.with_reset(H2.with_streams(H2.out1(c, H2.frame(3, 0, sid, H2.be32(code, Nil{}))),
     H2.s_del(H2.streams(c), sid)), sid), EvRst{sid, code})
 
-# Resets sid quietly without emitting EvRst (used for rejecting refused/closed streams).
 def H2.rst_quiet(+c: H2, +sid: U32, +code: U32) -> H2:
   H2.with_reset(H2.with_streams(H2.out1(c, H2.frame(3, 0, sid, H2.be32(code, Nil{}))),
     H2.s_del(H2.streams(c), sid)), sid)
@@ -725,9 +688,6 @@ def H2.s_replenish(c: H2, s: Strm, +half: U32) -> H2:
     case Strm{+id, sw, +ru, le, +re, q}:
       H2.s_replenish.go(c, id, sw, ru, le, re, q, U32.is_ge(ru, half) && Bool.not(re))
 
-# DATA
-# ----
-
 def H2.data_ok(+c: H2, d: Maybe<&2, List<&2, U32>>, s: Strm, +sid: U32, +end: Bool, +n: U32) -> H2:
   match d s:
     case None{} _: H2.fail(c, H2.protocol_error(), "DATA padding as long as its payload")
@@ -743,7 +703,7 @@ def H2.data_s.go(+c: H2, s: Strm, +sid: U32, +flags: U32, p: List<&2, U32>, +n: 
 
 def H2.data_missing(+c: H2, +sid: U32, was_reset: Bool, was_opened: Bool) -> H2:
   match was_reset was_opened:
-    # RFC 9113 s5.1: ignore late DATA on a stream we already sent RST_STREAM for.
+    # Per RFC 9113 section 5.1, ignore late DATA on a stream after sending RST_STREAM.
     case True{} _: c
     case False{} True{}: H2.rst_quiet(c, sid, H2.stream_closed())
     case False{} False{}: H2.fail(c, H2.protocol_error(), "DATA on idle stream " ++ U32.show(sid))
@@ -767,9 +727,6 @@ def H2.data_in(+c: H2, +sid: U32, +flags: U32, +p: List<&2, U32>) -> H2:
   H2.data_in.go(c, sid, flags, p, n, U32.is_zero(sid),
     U32.is_gt(U32.add(H2.crused_of(c), n), H2.cfg_cwin(H2.cfg_of(c))))
 
-# HEADERS and CONTINUATION
-# ------------------------
-
 def H2.dec_of(c: H2) -> Hp.HDec:
   match c:
     case H2{_, _, _, dec, _, _, _, _, _, _, _, _, _, _, _, _}: dec
@@ -787,7 +744,7 @@ def H2.peer_init(p: H2Peer) -> U32:
 
 def H2.hdrs_new(+c: H2, +sid: U32, hs: List<&2, Hp.Header>, +end: Bool, draining: Bool, full: Bool) -> H2:
   match draining full:
-    # RFC 9113 s6.8: after sending GOAWAY, refuse new streams > last without advancing last.
+    # Per RFC 9113 section 6.8, refuse new streams above last after GOAWAY without advancing last.
     case True{} _: H2.rst_quiet(c, sid, H2.refused_stream())
     case False{} True{}: H2.rst(H2.with_last(c, sid), sid, H2.refused_stream())
     case False{} False{}:
@@ -795,13 +752,11 @@ def H2.hdrs_new(+c: H2, +sid: U32, hs: List<&2, Hp.Header>, +end: Bool, draining
         Strm{sid, U32.add(H2.bias(), H2.peer_init(H2.peer_of(c))), 0, False{}, end, Nil{}}),
         EvHeaders{sid, hs, end})
 
-# RFC 9113 s5.1:
-#  1. If we already sent RST_STREAM on sid (in reset_sids), silently ignore late HEADERS
-#     (HPACK decoder state has already been updated by H2.block!).
-#  2. If sid opens a new client-initiated stream on a server, accept (unless draining/full).
-#  3. If sid was previously opened (by either side) and closed, reply with RST_STREAM(STREAM_CLOSED)
-#     rather than tearing down the connection with PROTOCOL_ERROR.
-#  4. Otherwise (truly idle/invalid stream), connection PROTOCOL_ERROR.
+# RFC 9113 section 5.1 stream-state transitions for HEADERS on an inactive sid:
+#  1. Ignore late HEADERS when sid is in reset_sids; H2.block already updated HPACK state.
+#  2. Accept a new client-initiated stream on a server unless draining or at capacity.
+#  3. Reply with RST_STREAM(STREAM_CLOSED) if either side previously opened and closed sid.
+#  4. Raise a connection PROTOCOL_ERROR for an idle or invalid stream ID.
 def H2.hdrs_none(+c: H2, +sid: U32, hs: List<&2, Hp.Header>, +end: Bool,
   was_reset: Bool, opens: Bool, closed: Bool) -> H2:
   match was_reset opens closed:
@@ -859,9 +814,6 @@ def H2.cont_in(+c: H2, k: HCont, +ty: U32, +sid: U32, +flags: U32, p: List<&2, U
   match k:
     case HCont{+ksid, +end, acc}:
       H2.cont_in.go(c, ksid, end, acc, flags, p, U32.is_eq(ty, 9) && U32.is_eq(sid, ksid))
-
-# SETTINGS
-# --------
 
 def H2.s_shift(ss: List<&2, Strm>, +old: U32, +new: U32) -> List<&2, Strm>:
   match ss:
@@ -935,9 +887,6 @@ def H2.settings_in.go(+c: H2, p: List<&2, U32>, zero: Bool, ack: Bool, empty: Bo
 def H2.settings_in(+c: H2, +sid: U32, +flags: U32, +p: List<&2, U32>) -> H2:
   H2.settings_in.go(c, p, U32.is_zero(sid), H2.bit(flags, 1), List.is_empty(&2, U32, p),
     U32.is_zero(U32.mod(H2.len(p), 6)))
-
-# PING, GOAWAY, WINDOW_UPDATE, RST_STREAM, PRIORITY
-# -------------------------------------------------
 
 def H2.ping_in(+c: H2, zero: Bool, eight: Bool, ack: Bool, p: List<&2, U32>) -> H2:
   match zero eight ack:
@@ -1019,9 +968,6 @@ def H2.prio_in(+c: H2, +sid: U32, zero: Bool, five: Bool) -> H2:
     case False{} False{}: H2.rst(c, sid, H2.frame_size_error())
     case False{} True{}: c
 
-# Frame dispatch
-# --------------
-
 def H2.on.ty(+c: H2, ty: U32, +flags: U32, +sid: U32, +p: List<&2, U32>) -> H2:
   match ty:
     case 0: H2.data_in(c, sid, flags, p)
@@ -1044,9 +990,6 @@ def H2.on.go(dead: Bool, k: Maybe<&2, HCont>, +c: H2, f: Frame) -> H2:
 
 def H2.on(+c: H2, f: Frame) -> H2:
   H2.on.go(H2.is_dead(c), H2.cont_of(c), c, f)
-
-# Bytes in
-# --------
 
 def H2.on_all(fs: List<&2, Frame>, c: H2) -> H2:
   match fs:
@@ -1073,9 +1016,6 @@ def H2.feed.got(c: H2, fed: FFed) -> H2:
 
 def H2.feed(+c: H2, bs: List<&2, U32>) -> H2:
   H2.feed.got(c, H2.read(H2.rd_of(c), bs, H2.cfg_mf(H2.cfg_of(c))))
-
-# Application operations
-# ----------------------
 
 type H2Opened is Data:
   H2Opened{c: H2, sid: U32}
@@ -1115,8 +1055,6 @@ def H2.send.go(c: H2, m: Maybe<&2, Strm>, ch: Chunk) -> H2:
 def H2.send(+c: H2, +sid: U32, ch: Chunk) -> H2:
   H2.send.go(c, H2.s_get(H2.streams(c), sid), ch)
 
-# Reset sid (e.g. CANCEL on deadline): sends RST_STREAM, removes sid from active streams,
-# AND records sid in reset_sids so late in-flight peer frames are silently ignored!
 def H2.reset.go(+c: H2, m: Maybe<&2, Strm>, +sid: U32, +code: U32) -> H2:
   match m:
     case None{}: c
@@ -1127,7 +1065,6 @@ def H2.reset.go(+c: H2, m: Maybe<&2, Strm>, +sid: U32, +code: U32) -> H2:
 def H2.reset(+c: H2, +sid: U32, +code: U32) -> H2:
   H2.reset.go(c, H2.s_get(H2.streams(c), sid), sid, code)
 
-# Queue an 8-byte PING frame (padded/truncated to 8 bytes if needed).
 def H2.pad8(n: Nat, bs: List<&2, U32>) -> List<&2, U32>:
   match n bs:
     case 0n _: Nil{}
@@ -1144,8 +1081,6 @@ def H2.ping(c: H2, data: List<&2, U32>) -> H2:
           H2{cfg, peer, rd, dec, enc, csw, crused, ss, rs, cont, last, next, draining, False{},
             Con{H2.frame(6, 0, 0, H2.pad8(8n, data)), out}, evs}
 
-# Graceful GOAWAY drain: sends GOAWAY(last, code) and rejects new streams while letting
-# active streams finish; transitions dead = True as soon as active streams become empty.
 def H2.drain_close(c: H2, +code: U32) -> H2:
   match c:
     case H2{cfg, peer, rd, dec, enc, csw, crused, +ss, rs, cont, +last, next, draining, dead, out, evs}:
@@ -1160,7 +1095,6 @@ def H2.drain_close(c: H2, +code: U32) -> H2:
             List.is_empty(&2, Strm, ss),
             Con{H2.frame(7, 0, 0, H2.be32(last, H2.be32(code, Nil{}))), out}, evs}
 
-# Immediate close: sends GOAWAY (unless already sent while draining) and marks dead = True.
 def H2.close(c: H2, +code: U32) -> H2:
   match c:
     case H2{cfg, peer, rd, dec, enc, csw, crused, ss, rs, cont, +last, next, draining, dead, out, evs}:

@@ -1,4 +1,3 @@
-# Wirequill HPACK (RFC 7541) header compression and HTTP/2 Header type.
 # Adapted from bend-kube-runtime (MIT License, Copyright (c) 2026 Hung-Han (Henry) Chen).
 import Base
 
@@ -19,44 +18,12 @@ def Header.find_go(hs: List<&2, Header>, +target: String) -> Maybe<&2, String>:
 def Header.find(hs: List<&2, Header>, name: String) -> Maybe<&2, String>:
   Header.find_go(hs, String.to_lower(name))
 
-# HPACK
-# =====
-#
-# HTTP/2's header compression (RFC 7541): the header block a HEADERS frame
-# carries, decoded into headers and encoded from them. Each side of a
-# connection keeps a dynamic table of recent headers, which index the
-# static table's 61 entries and then its own; both ends evict the oldest
-# entries the same way, so the tables stay in step.
-#
-# A header's name and value are octets: a String whose every Char is a
-# byte, Chr{0} to Chr{255}. gRPC sends ASCII; a -bin header's value is
-# base64 on the wire.
-#
-# The decoder reads a byte at a time and refuses a header block that ends
-# inside a field, an index with no entry, a table size update past the
-# limit or after a header, an integer past 2^28, bad Huffman padding or
-# EOS inside a string, and a header list past its cap (each header counts
-# its name and value plus 32, as SETTINGS_MAX_HEADER_LIST_SIZE does), so a
-# few indexed bytes cannot expand into an unbounded list.
-#
-# The encoder sends a header found whole in a table as its index, and
-# anything else as a literal added to the table, its name indexed when a
-# table has it; with huff on, a string goes Huffman-coded unless that is
-# longer. That is the choice RFC 7541's Appendix C makes, so its encoder
-# examples come out byte for byte.
-
 type HCode is Data:
   HCode{code: U32, len: U32}
 
 type HLen is Data:
   HLen{first: U32, count: U32, offset: U32}
 
-# Tables
-# ------
-#
-# Generated from RFC 7541 by tools/hpack_tables.py: do not edit by hand.
-
-# The static table (Appendix A), index 1 first.
 def Hp.statics() -> List<&2, Header>:
   [Header{":authority", ""},
     Header{":method", "GET"},
@@ -120,7 +87,6 @@ def Hp.statics() -> List<&2, Header>:
     Header{"via", ""},
     Header{"www-authenticate", ""}]
 
-# Each symbol's Huffman code and its length in bits (Appendix B).
 def Hp.code(s: U32) -> HCode:
   match s:
     case 0:
@@ -638,7 +604,6 @@ def Hp.code(s: U32) -> HCode:
     case _:
       HCode{1073741823, 30}
 
-# The symbols in canonical order: by code length, then by symbol.
 def Hp.sym(i: U32) -> U32:
   match i:
     case 0:
@@ -1156,8 +1121,6 @@ def Hp.sym(i: U32) -> U32:
     case _:
       256
 
-# For each code length: its first code, how many codes have it, and the
-# first's place in Hp.sym's order.
 def Hp.len(l: U32) -> HLen:
   match l:
     case 5:
@@ -1205,9 +1168,6 @@ def Hp.len(l: U32) -> HLen:
     case _:
       HLen{0, 0, 0}
 
-# Octets
-# ------
-
 def Hp.bytes_go(s: String, acc: List<&2, U32>) -> List<&2, U32>:
   match s:
     case SNil{}:
@@ -1238,14 +1198,10 @@ def Hp.slen_go(s: String, acc: U32) -> U32:
 def Hp.slen(s: String) -> U32:
   Hp.slen_go(s, 0)
 
-# A header's size in a table or a header list: name, value and 32.
 def Hp.esize(h: Header) -> U32:
   match h:
     case Header{n, v}:
       U32.add(U32.add(Hp.slen(n), Hp.slen(v)), 32)
-
-# Integers (5.1)
-# --------------
 
 def Hp.int.rest(fuel: Nat, +v: U32, last: Bool) -> List<&2, U32>:
   match fuel last:
@@ -1263,12 +1219,8 @@ def Hp.int.go(+flags: U32, +full: U32, +v: U32, small: Bool) -> List<&2, U32>:
     case False{}:
       Con{U32.or(flags, full), Hp.int.rest(5n, U32.sub(v, full), U32.is_lt(U32.sub(v, full), 128))}
 
-# v with an N-bit prefix, full = 2^N - 1, after the bits in flags.
 def Hp.int(+flags: U32, +full: U32, +v: U32) -> List<&2, U32>:
   Hp.int.go(flags, full, v, U32.is_lt(v, full))
-
-# Huffman (5.2)
-# -------------
 
 type HBits is Data:
   HBits{acc: U32, n: U32, out: List<&2, U32>}
@@ -1285,7 +1237,6 @@ def Hp.put1(st: HBits, +bit: U32) -> HBits:
     case HBits{acc, +n, out}:
       Hp.put1.go(U32.or(U32.shl(acc), bit), U32.add(n, 1), out, U32.is_eq(n, 7))
 
-# The low i bits of code, high first.
 def Hp.push(+i: Nat, +code: U32, st: HBits) -> HBits:
   match i:
     case 0n:
@@ -1318,7 +1269,6 @@ def Hp.huff.fin(st: HBits) -> List<&2, U32>:
     case HBits{+acc, +n, out}:
       Hp.huff.pad(acc, n, out, U32.is_zero(n))
 
-# Huffman-codes bytes, the last padded with the top bits of EOS (all 1s).
 def Hp.huff(bs: List<&2, U32>) -> List<&2, U32>:
   Hp.huff.fin(Hp.huff.go(bs, HBits{0, 0, Nil{}}))
 
@@ -1334,7 +1284,6 @@ def Hp.huff_bits(bs: List<&2, U32>) -> U32:
     case Con{b, t}:
       U32.add(Hp.code_len(Hp.code(b)), Hp.huff_bits(t))
 
-# How many bytes Hp.huff makes of bs.
 def Hp.huff_len(bs: List<&2, U32>) -> U32:
   U32.div(U32.add(Hp.huff_bits(bs), 7), 8)
 
@@ -1364,8 +1313,6 @@ def Hp.unhuff.at(+c: U32, +l: U32, out: String, hl: HLen) -> HHuf:
       Hp.unhuff.hit(c, l, out, Hp.sym(U32.add(offset, U32.sub(c, first))),
         U32.is_lt(U32.sub(c, first), count), U32.is_ge(l, 30))
 
-# One bit into the canonical decoder: a code of length l is the symbol
-# when it falls among that length's codes.
 def Hp.unhuff.bit(st: HHuf, +bit: U32) -> HHuf:
   match st:
     case HHuf{code, +len, out}:
@@ -1404,12 +1351,8 @@ def Hp.unhuff.fin(st: HHuf) -> Result<&2, &2, String, String>:
     case HHufBad{why}:
       Fail{why}
 
-# Decodes a Huffman string: padding must be under 8 bits, all 1s.
 def Hp.unhuff(bs: List<&2, U32>) -> Result<&2, &2, String, String>:
   Hp.unhuff.fin(Hp.unhuff.go(bs, HHuf{0, 0, SNil{}}))
-
-# Strings (5.2)
-# -------------
 
 def Hp.str.go(raw: List<&2, U32>, huff: Bool) -> List<&2, U32>:
   match huff:
@@ -1420,14 +1363,11 @@ def Hp.str.go(raw: List<&2, U32>, huff: Bool) -> List<&2, U32>:
       +r = raw
       List.append(&2, U32, Hp.int(0, 127, U32.from_nat(List.length(&2, U32, r))), r)
 
-# A string literal: Huffman-coded when huff is on and that is no longer
-# (RFC 7541 C.6 Huffman-codes "307", 3 bytes either way).
+# Huffman-encode when huff is on and the result is no longer than raw bytes.
+# RFC 7541 Appendix C.6 Huffman-encodes "307", which is 3 bytes either way.
 def Hp.str(huff: Bool, s: String) -> List<&2, U32>:
   +raw = Hp.bytes(s)
   Hp.str.go(raw, huff && U32.is_le(Hp.huff_len(raw), U32.from_nat(List.length(&2, U32, raw))))
-
-# Tables (2.3, 4)
-# ---------------
 
 type HTab is Data:
   HTab{table: List<&2, Header>, size: U32}
@@ -1439,7 +1379,6 @@ def Hp.trim.go(+h: Header, rest: List<&2, Header>, fits: Bool) -> List<&2, Heade
     case False{}:
       Nil{}
 
-# The newest entries that fit in budget: eviction drops the oldest.
 def Hp.trim(t: List<&2, Header>, +budget: U32) -> List<&2, Header>:
   match t:
     case Nil{}:
@@ -1458,12 +1397,9 @@ def Hp.tab(t: List<&2, Header>) -> HTab:
   +t = t
   HTab{t, Hp.tsize(t)}
 
-# Adds h, evicting to fit max; an entry larger than max empties the table.
 def Hp.add(t: List<&2, Header>, h: Header, +max: U32) -> HTab:
   Hp.tab(Hp.trim(Con{h, t}, max))
 
-# The entry at index i: the static table's 1 to 61, then the dynamic
-# table's, newest first.
 def Hp.at.go(t: List<&2, Header>, +i: U32, dynamic: Bool) -> Maybe<&2, Header>:
   match dynamic:
     case True{}:
@@ -1488,8 +1424,6 @@ def Hp.find.go(+i: U32, rest: U32, hit: Bool) -> U32:
     case False{}:
       rest
 
-# The index of the first entry of xs, numbered from i, that matches the
-# header (exact) or its name; 0 when none does.
 def Hp.find(xs: List<&2, Header>, +name: String, +value: String, +i: U32, +exact: Bool) -> U32:
   match xs:
     case Nil{}:
@@ -1510,28 +1444,12 @@ def Hp.either(+a: U32, +b: U32) -> U32:
 def Hp.lookup(t: List<&2, Header>, +name: String, +value: String, +exact: Bool) -> U32:
   Hp.either(Hp.find(Hp.statics(), name, value, 1, exact), Hp.find(t, name, value, 62, exact))
 
-# Decoding (6)
-# ------------
-
-# What an integer is for, once whole.
-#   KIdx: an indexed header field
-#   KName: a literal's name index (0: the name follows); ix adds the
-#          header to the table
-#   KSize: a dynamic table size update
-#   KLen: a string's length; name is None for the name string, else the
-#         name the value goes with
 type HK is Data:
   KIdx{}
   KName{ix: Bool}
   KSize{}
   KLen{ix: Bool, name: Maybe<&2, String>, huff: Bool}
 
-# Where the decoder is.
-#   HOp: before a field's first byte
-#   HInt: inside an integer, acc so far, m the next 7 bits' shift
-#   HLit: before a string's first byte (its H bit and length)
-#   HStr: left bytes of a string to go, acc reversed
-#   HBad: a block the decoder refuses; it stays here
 type HSt is Data:
   HOp{}
   HInt{k: HK, acc: U32, m: U32}
@@ -1539,10 +1457,6 @@ type HSt is Data:
   HStr{ix: Bool, name: Maybe<&2, String>, huff: Bool, left: U32, acc: List<&2, U32>}
   HBad{why: String}
 
-# A decoder: the dynamic table and its size and maximum; limit, the most
-# the encoder may raise the maximum to (our SETTINGS_HEADER_TABLE_SIZE);
-# cap, the header list's limit; and the block so far: its list size, its
-# headers reversed, and whether a header has come.
 type HDec is Data:
   HDec{table: List<&2, Header>, size: U32, max: U32, limit: U32, cap: U32, used: U32, st: HSt,
     out: List<&2, Header>, began: Bool}
@@ -1550,8 +1464,6 @@ type HDec is Data:
 type HBlock is Data:
   HBlock{dec: HDec, headers: List<&2, Header>}
 
-# A decoder whose table holds up to limit bytes, refusing a header list
-# past cap.
 def Hp.dec_new(+limit: U32, +cap: U32) -> HDec:
   HDec{Nil{}, 0, limit, limit, cap, 0, HOp{}, Nil{}, False{}}
 
@@ -1577,7 +1489,6 @@ def Hp.emit.go(d: HDec, +h: Header, ix: Bool, +used: U32, over: Bool) -> HDec:
     case HDec{table, size, max, limit, cap, u, st, out, began} False{} False{}:
       HDec{table, size, max, limit, cap, used, st, Con{h, out}, True{}}
 
-# A header is whole: into the list, and into the table if ix.
 def Hp.emit(d: HDec, +h: Header, ix: Bool) -> HDec:
   match d:
     case HDec{table, size, max, limit, +cap, +used, st, out, began}:
@@ -1625,7 +1536,6 @@ def Hp.got(d: HDec, ix: Bool, name: Maybe<&2, String>, r: Result<&2, &2, String,
     case Some{n} Done{s}:
       Hp.emit(d, Header{n, s}, ix)
 
-# A string is whole: the name, or the value that finishes a header.
 def Hp.string(d: HDec, ix: Bool, name: Maybe<&2, String>, huff: Bool, bs: List<&2, U32>) -> HDec:
   match huff:
     case True{}:
@@ -1652,7 +1562,6 @@ def Hp.table(d: HDec) -> List<&2, Header>:
     case HDec{table, size, max, limit, cap, used, st, out, began}:
       table
 
-# An integer is whole.
 def Hp.done(+d: HDec, k: HK, +v: U32) -> HDec:
   match k:
     case KIdx{}:
@@ -1712,7 +1621,6 @@ def Hp.step.st(st: HSt, +b: U32, d: HDec) -> HDec:
     case HBad{why}:
       Hp.set(d, HBad{why})
 
-# One byte into the decoder.
 def Hp.step(d: HDec, +b: U32) -> HDec:
   match d:
     case HDec{table, size, max, limit, cap, used, st, out, began}:
@@ -1734,17 +1642,9 @@ def Hp.decode.fin(d: HDec) -> Result<&2, &2, String, HBlock>:
     case _:
       Fail{"the header block ends inside a field"}
 
-# Decodes a whole header block (HEADERS and its CONTINUATIONs, joined):
-# the decoder for the next block, and the headers in order.
 def Hp.decode(d: HDec, bs: List<&2, U32>) -> Result<&2, &2, String, HBlock>:
   Hp.decode.fin(Hp.feed(bs, d))
 
-# Encoding (6)
-# ------------
-
-# An encoder: its table, the table's size and maximum, the smallest
-# maximum since the last block if the peer changed it, and whether to
-# Huffman-code strings.
 type HEnc is Data:
   HEnc{table: List<&2, Header>, size: U32, max: U32, low: Maybe<&2, U32>, huff: Bool}
 
@@ -1761,8 +1661,6 @@ def Hp.enc_low(m: Maybe<&2, U32>, +n: U32) -> U32:
     case Some{l}:
       U32.min(l, n)
 
-# The peer's SETTINGS_HEADER_TABLE_SIZE is now n: the table shrinks to it
-# at once, and the next block says so.
 def Hp.enc_tab(t: HTab, +max: U32, low: Maybe<&2, U32>, huff: Bool) -> HEnc:
   match t:
     case HTab{t2, s2}:
@@ -1823,12 +1721,8 @@ def Hp.encode.start(e: HEnc) -> HEBlock:
         case Some{+l}:
           HEBlock{HEnc{table, size, max, None{}, huff}, Hp.encode.sizes(l, max, U32.is_eq(l, max))}
 
-# Encodes a header block: the encoder for the next block, and the bytes.
 def Hp.encode(e: HEnc, hs: List<&2, Header>) -> HEBlock:
   Hp.encode.go(hs, Hp.encode.start(e))
-
-# Sequences, for tests and laws
-# -----------------------------
 
 type HSeq is Data:
   HSeq{blocks: List<&2, List<&2, Header>>, table: List<&2, Header>, size: U32}
@@ -1843,8 +1737,6 @@ def Hp.decode_seq.go(bss: List<&2, List<&2, U32>>, r: Result<&2, &2, String, HBl
     case Con{bs, t} Done{HBlock{d, hs}}:
       Hp.decode_seq.go(t, Hp.decode(d, bs), Con{hs, acc})
 
-# Decodes blocks one after another, as one connection's would be.
-# (The first result is an empty block, dropped.)
 def Hp.decode_seq.drop(r: Result<&2, &2, String, HSeq>) -> Result<&2, &2, String, HSeq>:
   match r:
     case Done{HSeq{Con{x, bs}, t, s}}:

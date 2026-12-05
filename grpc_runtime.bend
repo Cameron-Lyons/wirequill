@@ -1,6 +1,3 @@
-# Wirequill gRPC over HTTP/2 runtime: status codes, framing, gzip compression,
-# configurable message size limits, binary (*-bin) metadata & grpc-status-details-bin,
-# native TLS (h2s + mTLS) & h2c connections, PING keepalive, reconnect, and GOAWAY graceful shutdown.
 # Portions of gRPC wire framing and UTF-8/percent-encoding adapted from bend-kube-runtime
 # (MIT License, Copyright (c) 2026 Hung-Han (Henry) Chen).
 import Base
@@ -8,9 +5,6 @@ import ./hpack.bend as Hp
 import ./h2_wire.bend as Wire
 import ./h2_conn.bend as H2
 import ./transport.bend as Tr
-
-# Status codes & core gRPC wire types
-# ------------------------------------
 
 type GStatus is Data:
   GStatus{code: U32, msg: String}
@@ -81,9 +75,6 @@ def effective_limit(n: U32) -> U32:
     case 0: Grpc.default_max_message_bytes()
     case v: v
 
-# Message compression
-# -------------------
-
 type Compression is Data:
   Identity{}
   Gzip{}
@@ -128,9 +119,6 @@ def parse_grpc_encoding_val(m: Maybe<&2, String>) -> Maybe<&2, Compression>:
 
 def parse_grpc_encoding(hs: List<&2, Hp.Header>) -> Maybe<&2, Compression>:
   parse_grpc_encoding_val(Hp.Header.find(hs, "grpc-encoding"))
-
-# UTF-8 helpers (tail-recursive)
-# ------------------------------
 
 type Utf8St is Data:
   Utf8St{code: U32, need: U32}
@@ -235,9 +223,6 @@ def utf8_enc_go(s: String, acc: List<&2, U32>) -> List<&2, U32>:
 def utf8_encode(s: String) -> List<&2, U32>:
   utf8_enc_go(s, Nil{})
 
-# Strict RFC 4648 Base64 (accepts padded & unpadded on decode; emits standard padded on encode)
-# --------------------------------------------------------------------------------------------
-
 def b64_chr_go(+v: U32, up: Bool, low: Bool, dig: Bool, plus: Bool) -> Char:
   match up low dig plus:
     case True{} _ _ _: Chr{U32.add(v, 65)}
@@ -271,7 +256,6 @@ def base64_enc_go(bs: List<&2, U32>, acc: String) -> String:
 def base64_encode(bs: List<&2, U32>) -> String:
   base64_enc_go(bs, SNil{})
 
-# Returns 0..63 for base64 alphabet, 64 for '=', 65 for invalid char.
 def b64_val_go(+x: U32, up: Bool, low: Bool, dig: Bool) -> U32:
   match up low dig:
     case True{} _ _: U32.sub(x, 65)
@@ -342,9 +326,6 @@ def valid_bytes_u8(bs: List<&2, U32>) -> Bool:
   match bs:
     case Nil{}: True{}
     case Con{b, t}: U32.is_le(b, 255) && valid_bytes_u8(t)
-
-# gRPC length-prefixed framing (supports compressed flag 0 or 1 and configurable max size)
-# ----------------------------------------------------------------------------------------
 
 def Grpc.len(bs: List<&2, U32>) -> U32:
   Wire.H2.len(bs)
@@ -445,9 +426,6 @@ def Grpc.unframe_max(bs: List<&2, U32>, +max_recv: U32) -> Result<&2, &2, GStatu
 def Grpc.unframe(bs: List<&2, U32>) -> Result<&2, &2, GStatus, List<&2, List<&2, U32>>>:
   Grpc.unframe_max(bs, Grpc.default_max_message_bytes())
 
-# IO-level frame compression & decompression with max send/receive limits
-# -----------------------------------------------------------------------
-
 def compress_result(r: Result<&1, &1, U32 & String, List<&2, U32>>) -> Result<&2, &2, GStatus, List<&2, U32>>:
   match r:
     case Done{gz}: Done{Grpc.frame_with(True{}, gz)}
@@ -502,9 +480,6 @@ def decode_wire_frame(compressed: Bool, payload: List<&2, U32>, encoding: Maybe<
         r : Result<&1, &1, U32 & String, List<&2, U32>> <- Tr.Transport.gzip_decompress(payload, effective_limit(max_recv))
         return decompress_result(r)
 
-# grpc-timeout parsing & formatting
-# ---------------------------------
-
 def Grpc.unit(ok: Bool, u: U32, +n: U32) -> Maybe<&2, U32>:
   match ok u:
     case False{} _: None{}
@@ -539,9 +514,6 @@ def Grpc.timeout_show.go(+ms: U32, small: Bool) -> String:
 
 def Grpc.timeout_show(+ms: U32) -> String:
   Grpc.timeout_show.go(ms, U32.is_lt(ms, 100000000))
-
-# grpc-message percent-encoding (tail-recursive)
-# ----------------------------------------------
 
 def Grpc.hexd.go(+d: U32, digit: Bool) -> Char:
   match digit:
@@ -605,9 +577,6 @@ def Grpc.unpct.go(s: List<&2, Char>, st: GPct) -> List<&2, U32>:
 
 def Grpc.unpct(s: List<&2, Char>) -> List<&2, U32>:
   Grpc.unpct.go(s, GPct{Nil{}, Nil{}})
-
-# gRPC framing headers & status helpers
-# -------------------------------------
 
 def Grpc.hdr(hs: List<&2, Hp.Header>, name: String) -> Maybe<&2, String>:
   Hp.Header.find(hs, name)
@@ -681,9 +650,6 @@ def Grpc.http_status.go(s: String, missing: Bool, busy: Bool) -> GStatus:
 def Grpc.http_status(+s: String) -> GStatus:
   Grpc.http_status.go(s, String.eq(s, "404"),
     String.eq(s, "503") || String.eq(s, "502") || String.eq(s, "504") || String.eq(s, "429"))
-
-# Server sink & low-level RPC helpers (replaces bend-kube-runtime grpcio.bend)
-# ----------------------------------------------------------------------------
 
 type GSink is Data:
   GSink{sid: U32, conn: Chan(H2.H2Msg), started: Bool, max_send: U32, compression: Compression}
@@ -814,14 +780,9 @@ def Grpc.unary(+conn: Chan(H2.H2Msg), +method: String, msg: List<&2, U32>, +ms: 
   IO.bind(Result<&2, &2, GStatus, List<&2, List<&2, U32>>>, Result<&2, &2, GStatus, List<&2, U32>>,
     Grpc.stream(conn, method, msg, ms), r => IO.pure(Result<&2, &2, GStatus, List<&2, U32>>, Grpc.single(r)))
 
-# Public Wirequill gRPC Context, CallOptions, ResponseMeta, ServerReply, TLS & ServeOptions
-# -----------------------------------------------------------------------------------------
-
 type Context is Data:
   Context{metadata: List<&2, Hp.Header>, timeout_ms: U32}
 
-# CallOptions retains its 3-field v0.2.0 constructor for full backward compatibility,
-# while CallOptionsEx adds configurable max_recv_bytes, max_send_bytes, and compression.
 type CallOptions is Data:
   CallOptions{authority: String, metadata: List<&2, Hp.Header>, timeout_ms: U32}
   CallOptionsEx{
@@ -900,9 +861,6 @@ def ServeOptions.with_max_concurrent_streams(opts: ServeOptions, max_streams: U3
   match opts:
     case ServeOptions{mr, ms, c, _}: ServeOptions{mr, ms, c, max_streams}
 
-# Binary metadata (*-bin) & grpc-status-details-bin helpers
-# ---------------------------------------------------------
-
 def is_bin_header(+name: String) -> Bool:
   +low = String.to_lower(name)
   String.ends_with(low, "-bin") && Bool.not(String.eq(low, "-bin"))
@@ -912,7 +870,6 @@ def bin_header_checked(ok: Bool, name: String, bytes: List<&2, U32>) -> Hp.Heade
     case True{}: Hp.Header{name, base64_encode(bytes)}
     case False{}: Hp.Header{name, "!invalid-bin-header!"}
 
-# Build a binary metadata Header (name MUST end with "-bin"; bytes are base64-encoded on wire).
 def bin_header(+name: String, +bytes: List<&2, U32>) -> Hp.Header:
   bin_header_checked(is_bin_header(name) && valid_bytes_u8(bytes), name, bytes)
 
@@ -1114,9 +1071,6 @@ def Context.bin_headers_for(ctx: Context, +name: String) -> List<&2, List<&2, U3
   match ctx:
     case Context{metadata, _}: bin_headers_find(is_bin_header(name), metadata, name)
 
-# HTTP/2 & gRPC header, *-bin base64, and :authority validation
-# -------------------------------------------------------------
-
 def is_header_name_char(+c: U32) -> Bool:
   (U32.is_ge(c, 97) && U32.is_le(c, 122))
     || (U32.is_ge(c, 48) && U32.is_le(c, 57))
@@ -1266,9 +1220,6 @@ def encoded(bytes: Maybe<&2, List<&2, U32>>) -> Result<&2, &2, GStatus, List<&2,
     case None{}: Fail{GStatus{Grpc.internal(), "invalid protobuf response"}}
     case Some{value}: Done{value}
 
-# Server response header/trailer writing
-# --------------------------------------
-
 def send_headers_validated(+sid: U32, +conn: Chan(H2.H2Msg), +max_send: U32, +comp: Compression,
   +headers: List<&2, Hp.Header>, ok: Bool) -> IO(Result<&2, &2, GStatus, GSink>):
   match ok:
@@ -1370,9 +1321,6 @@ def serve_unary_meta(~A: Data, ~B: Data, ~encode: B -> Maybe<&2, List<&2, U32>>,
       do IO<Unit>:
         reply : ServerReply<B> <- handle(ctx, value)
         finish_unary_meta(~B, ~encode, reply, sink)
-
-# Streaming reader (with configurable max_recv_bytes and gzip decompression)
-# --------------------------------------------------------------------------
 
 type Read<-A: Data> is Type:
   Item{value: A, next: Unit -> IO(Read<A>)}
@@ -1481,7 +1429,6 @@ def http_response(headers: List<&2, Hp.Header>, +events: Chan(H2.SEv), response_
       +hs = headers
       http_response_code(Grpc.hdr(hs, ":status"), events, prior, hs, enc, max_recv, ended)
 
-# Map HTTP/2 RST_STREAM error codes (RFC 9113) to gRPC status codes.
 def rst_code(code: U32) -> U32:
   match code:
     case 0: 13
@@ -1600,9 +1547,6 @@ def reading_meta(~A: Data, ~decode: List<&2, U32> -> Maybe<&2, A>, fuel: Nat, cu
 def read_meta(~A: Data, ~decode: List<&2, U32> -> Maybe<&2, A>, cursor: Cursor, bad: GStatus) -> IO(MetaRead<A>):
   reading_meta(~A, ~decode, H2.H2io.fuel(), cursor, bad)
 
-# Streaming writer (client requests & server replies)
-# ---------------------------------------------------
-
 type Write<-A: Data> is Type:
   Write{send: A -> IO(Write<A>), finish: GStatus -> IO(Unit)}
   FailedWrite{status: GStatus}
@@ -1710,9 +1654,6 @@ def meta_writing(~A: Data, ~encode: A -> Maybe<&2, List<&2, U32>>, +fuel: Nat, r
 
 def meta_writer(~A: Data, ~encode: A -> Maybe<&2, List<&2, U32>>, sink: GSink) -> MetaWrite<A>:
   meta_writing(~A, ~encode, H2.H2io.fuel(), Done{sink})
-
-# Stream combinators
-# ------------------
 
 def collect(~A: Data, fuel: Nat, event: Read<A>, acc: List<&2, A>) -> IO(Outcome(List<&2, A>)):
   match fuel event:
@@ -1881,9 +1822,6 @@ def client_one_meta(~A: Data, ~B: Data, values: List<&2, A>, out: Write<A>, inco
   batch_meta(~A, ~B, values, out, IO.bind(MetaRead<B>, ResponseOutcome(B), incoming,
     e => single_meta(~B, e, GStatus{13, "expected one response message"})))
 
-# Client stream lifecycle & prompt deadline cancellation
-# ------------------------------------------------------
-
 def registered(~A: Data, active: Result<&1, &1, U32, Unit>, sid: U32, conn: Chan(H2.H2Msg),
   action: IO(Outcome(A))) -> IO(Outcome(A)):
   match active:
@@ -1953,8 +1891,6 @@ def opening_meta(~A: Data, interact: U32 -> IO(ResponseOutcome(A)), +conn: Chan(
         e : Maybe<&1, H2.SEv> <- Chan.recv(H2.SEv, events)
         opened_meta(~A, interact, conn, events, slot, cancelled, e)
 
-# Prompt cancellation on client timeout: sends RST_STREAM(CANCEL) immediately without sleeping.
-# Wirequill's RFC 9113 s5.1 reset_sids tracking safely ignores late peer frames on the shared connection.
 def cancel_active(id: Maybe<&1, U32>, conn: Chan(H2.H2Msg), events: Chan(H2.SEv)) -> IO(Unit):
   match id:
     case None{}: IO.pure(Unit, Unit{})
@@ -2150,9 +2086,6 @@ def client_unary_with_options(~A: Data, ~decode: List<&2, U32> -> Maybe<&2, A>, 
     case Some{bytes}:
       client_unary_with_norm(~A, ~decode, conn, path, bytes, normalize_opts(opts))
 
-# Server call dispatch, deadlines, and managed serving (h2c + h2s + GOAWAY shutdown)
-# ----------------------------------------------------------------------------------
-
 type Call is Data:
   Call{path: String, context: Context, input: Cursor, sink: GSink}
 
@@ -2324,9 +2257,6 @@ def ServerHandle.shutdown(handle: ServerHandle, drain_timeout_ms: U32) -> IO(Uni
         H2.H2io.shutdown_server(ctrl, drain_timeout_ms)
         Chan.close(H2.H2Req, reqs)
 
-# High-level client connection (h2c / Unix / h2s), PING keepalive, and reconnect helpers
-# --------------------------------------------------------------------------------------
-
 def connected_h2c(res: Result<&1, &1, U32 & String, Socket>) -> IO(Result<&2, &2, GStatus, Chan(H2.H2Msg)>):
   match res:
     case Fail{(_, why)}: IO.pure(Result<&2, &2, GStatus, Chan(H2.H2Msg)>, Fail{GStatus{Grpc.unavailable(), why}})
@@ -2415,8 +2345,6 @@ def keepalive_start(+conn: Chan(H2.H2Msg), +interval_ms: U32, +timeout_ms: U32, 
     polled : Poll<&1, &1, Maybe<&1, Unit>, Unit> <- Chan.try_recv(Unit, stop, interval_ms)
     keepalive_loop(H2.H2io.fuel(), H2.H2io.fuel(), KWait{polled}, conn, interval_ms, timeout_ms, stop)
 
-# Spawns a background HTTP/2 PING keepalive monitor; closes conn if a ping fails or times out.
-# Close the returned Chan(Unit) to stop the keepalive monitor cleanly.
 def keepalive(+conn: Chan(H2.H2Msg), +interval_ms: U32, +timeout_ms: U32) -> IO(Chan(Unit)):
   do IO<Chan(Unit)>:
     +stop : Chan(Unit) <- Chan.new(Unit, 1)
@@ -2472,9 +2400,6 @@ def reconnect_h2c(host: String, port: U32, timeout_ms: U32, max_attempts: U32, i
 def reconnect_h2s(host: String, port: U32, tls: TlsClientConfig, timeout_ms: U32, max_attempts: U32, initial_backoff_ms: U32) ->
   IO(Result<&2, &2, GStatus, Chan(H2.H2Msg)>):
   reconnect(~H2sTarget, ~connect_h2s_target, H2sTarget{host, port, tls, timeout_ms}, max_attempts, initial_backoff_ms)
-
-# Generated service stub helpers
-# ------------------------------
 
 def unary_result(~A: Data, ~encode: A -> Maybe<&2, List<&2, U32>>, answer: Outcome(A), k: GSink) -> IO(Unit):
   Grpc.reply(k, Result.bind(&2, &2, GStatus, A, List<&2, U32>, answer, x => encoded(encode(x))))

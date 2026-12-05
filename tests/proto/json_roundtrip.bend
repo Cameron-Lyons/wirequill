@@ -1,4 +1,3 @@
-# Comprehensive ProtoJSON + canonical Well-Known Types round-trip and negative test suite.
 import Base
 import ./wkt.bend as W
 import ./types.bend as T

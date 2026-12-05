@@ -67,8 +67,6 @@ jobs:
           BEND_HOME: ${{ runner.temp }}/bend
         run: |
           set -euo pipefail
-          # Lean --verdict is omitted on CI to avoid slow/fragile elan toolchain downloads;
-          # --check-only verifies type, linearity, and termination proofs across all pure modules.
           for mod in main.bend runtime.bend message_values.bend json_runtime.bend hpack.bend h2_wire.bend options.bend tests/fuzz.bend tests/benchmark.bend; do
             echo "Checking ${mod}..."
             bend "${mod}" --check-only

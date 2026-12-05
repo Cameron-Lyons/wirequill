@@ -2,9 +2,6 @@ import Base
 import ./archive.bend as Tree
 import ./catalog.bend as Items
 
-# Both invocations share support files, but keep distinct schema modules.
-# The child carries a future varint. Its parent carries an obsolete group,
-# an unknown fixed32 field, and the known label number with another wire type.
 def edit(node: Maybe<&2, Tree.PB_tree_Node>) -> Maybe<&2, List<&2, U32>>:
   match node:
     case Some{Tree.PB_tree_Node{"", kids, link, extras}}:

@@ -207,8 +207,6 @@ def check_runtime_package(+protoc: String, +fixtures: String, +msg_dir: String, 
     require(Bool.not(String.contains(rpc_src, "import ./h2_conn.bend")), "Unexpected relative h2_conn import")
     require(Bool.not(String.contains(rpc_src, "0xc8d18670ba37041507e7f53cc7972ec6")), "Unexpected legacy bend-kube-runtime import")
 
-# Force the schema across multiple CodeGeneratorResponse.File records, then
-# import definitions from opposite ends of the reconstructed module.
 def declarations(+n: Nat) -> String:
   match n:
     case 0n: ""
@@ -380,8 +378,8 @@ def suite(+work: String) -> IO(Unit):
     Host.command(bend, ["tests/descriptors.bend"])
     Host.command(bend, ["tests/runtime.bend", "-o", work ++ "/runtime-test"])
     Host.command(work ++ "/runtime-test", Nil{})
-    # Run integration groups sequentially so concurrent Bend + C compiles do not
-    # exhaust RAM or thrash CPU on smaller CI runners (e.g., 7 GiB macOS).
+    # Run integration groups sequentially so concurrent Bend and C builds do not
+    # exhaust RAM or starve CPU on smaller CI runners, such as 7 GiB macOS.
     run_proto_tests(bend, protoc, work, fixtures)
     run_grpc_roundtrip(bend, protoc, work, fixtures)
     run_grpc_v1(bend, protoc, work, fixtures)

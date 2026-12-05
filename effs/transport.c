@@ -1,13 +1,3 @@
-// Wirequill native transport effects: TCP/Unix sockets, OpenSSL TLS (h2s + mTLS via dlopen),
-// and zlib gzip compression/decompression (via dlopen).
-//
-// Builds with Bend's standard C compilation command (no extra -lssl/-lcrypto/-lz link flags).
-// Portability notes:
-//   - OpenSSL loaded in version-matched (libssl, libcrypto) pairs: 3.x, 4.x, 1.1.1, macOS dylibs.
-//     Override paths with WIREQUILL_LIBSSL / WIREQUILL_LIBCRYPTO (or BEND_LIBSSL / BEND_LIBCRYPTO).
-//   - zlib loaded via libz.so.1 / libz.so / libz.1.dylib / /usr/lib/libz.1.dylib.
-//     Override path with WIREQUILL_LIBZ.
-//
 // Portions of socket and OpenSSL dlopen plumbing adapted from bend-kube-runtime (MIT License,
 // Copyright (c) 2026 Hung-Han (Henry) Chen) and bend-kit-wire.
 
@@ -63,10 +53,6 @@ static unsigned char* wq_bytes_from_list(Env e, Term t, u64* n, bool* bad) {
   return (unsigned char*)io_cbuf(e, t, n, CID(Con));
 }
 #endif
-
-// ============================================================================
-// Socket effects: Unix domain sockets, TCP listen/connect, dup, shutdown
-// ============================================================================
 
 static int wq_unix_addr(const char* path, size_t n, struct sockaddr_un* at) {
   memset(at, 0, sizeof *at);
@@ -209,7 +195,6 @@ Term wq_tcp_listen_run(Env e, Term* f, IoWork* w) {
   socklen_t slen = 0;
   memset(&ss, 0, sizeof ss);
   if (n == 0) {
-    // Dual-stack IPv6 + IPv4, falling back to IPv4 if IPv6 is unavailable.
     fd = socket(AF_INET6, SOCK_STREAM, 0);
     if (fd >= 0) {
       struct sockaddr_in6* a6 = (struct sockaddr_in6*)&ss;
@@ -461,10 +446,6 @@ static void __attribute__((constructor)) wq_shutdown_use(void) {
 }
 #endif
 
-// ============================================================================
-// OpenSSL TLS (h2s ALPN "h2" + mTLS) via dlopen
-// ============================================================================
-
 #if defined(CID(Transport.tls_connect)) || defined(CID(Transport.tls_accept)) || \
     defined(CID(Transport.tls_dup))     || defined(CID(Transport.tls_recv))   || \
     defined(CID(Transport.tls_send))    || defined(CID(Transport.tls_shutdown)) || \
@@ -556,7 +537,7 @@ typedef struct {
 #define WQ_OPENSSL_NPN_NEGOTIATED     1
 
 static WqTlsLib        wq_tls;
-static int             wq_tls_state; // 0 untried, 1 loaded, -1 failed
+static int             wq_tls_state;
 static char            wq_tls_why[256];
 static pthread_mutex_t wq_tls_lock = PTHREAD_MUTEX_INITIALIZER;
 static WqTlsSlot*      wq_tls_slots[WQ_TLS_SLOTS];
@@ -879,10 +860,9 @@ static Term wq_tls_hs_more(Env e, IoWork* w) {
   return wq_tls_hs_fail(e, w, EPROTO, msg);
 }
 
-#endif // TLS shared block
+#endif
 
 #ifdef CID(Transport.tls_connect)
-// Transport.tls_connect(sock, host, ca_pem, cert_pem, key_pem, alpn, timeout_ms)
 Term wq_tls_connect_run(Env e, Term* f, IoWork* w) {
   wq_ignore_sigpipe();
   int fd = (int)io_hand_v(f[0]);
@@ -1006,7 +986,6 @@ static void __attribute__((constructor)) wq_tls_connect_use(void) {
 #endif
 
 #ifdef CID(Transport.tls_accept)
-// Transport.tls_accept(sock, cert_pem, key_pem, client_ca_pem, require_client_cert, alpn, timeout_ms)
 Term wq_tls_accept_run(Env e, Term* f, IoWork* w) {
   wq_ignore_sigpipe();
   int fd = (int)io_hand_v(f[0]);
@@ -1274,10 +1253,6 @@ static void __attribute__((constructor)) wq_tls_release_use(void) {
 }
 #endif
 
-// ============================================================================
-// Gzip compression & decompression (RFC 1952) via dlopen libz
-// ============================================================================
-
 #if (defined(CID(Transport.gzip_compress)) || defined(CID(Transport.gzip_decompress))) && defined(CID(Con))
 
 typedef struct {
@@ -1298,7 +1273,7 @@ typedef struct {
 } WqZStream;
 
 typedef struct {
-  int   state; // 0 untried, 1 loaded, -1 missing
+  int   state;
   void* handle;
   const char* (*zlibVersion)(void);
   int (*deflateInit2_)(WqZStream*, int, int, int, int, int, const char*, int);
@@ -1342,7 +1317,7 @@ static int wq_zlib_load(void) {
   return ok;
 }
 
-#endif // gzip shared
+#endif
 
 #if defined(CID(Transport.gzip_compress)) && defined(CID(Con))
 Term wq_gzip_compress_run(Env e, Term* f, IoWork* w) {
@@ -1359,7 +1334,7 @@ Term wq_gzip_compress_run(Env e, Term* f, IoWork* w) {
   }
   WqZStream zs;
   memset(&zs, 0, sizeof zs);
-  // windowBits = 15 + 16 => RFC 1952 gzip header & CRC-32 trailer.
+  // Pass windowBits = 15 + 16 to emit an RFC 1952 gzip header and CRC-32 trailer.
   if (wq_zlib.deflateInit2_(&zs, -1, 8, 15 + 16, 8, 0, wq_zlib.zlibVersion(), (int)sizeof zs) != 0) {
     free(in_buf);
     return io_fail(e, ENOMEM, "gzip: deflateInit2 failed");
@@ -1393,9 +1368,9 @@ Term wq_gzip_compress_run(Env e, Term* f, IoWork* w) {
     size_t avail = cap - used;
     zs.avail_out = avail > 0x40000000u ? 0x40000000u : (unsigned int)avail;
     unsigned int before = zs.avail_out;
-    rc = wq_zlib.deflate(&zs, 4); // Z_FINISH
+    rc = wq_zlib.deflate(&zs, 4);
     used += (size_t)(before - zs.avail_out);
-    if (rc == 1) { // Z_STREAM_END
+    if (rc == 1) {
       break;
     }
     if (rc != 0 && rc != -5) {
@@ -1436,7 +1411,7 @@ Term wq_gzip_decompress_run(Env e, Term* f, IoWork* w) {
   }
   WqZStream zs;
   memset(&zs, 0, sizeof zs);
-  // windowBits = 15 + 16 => strictly RFC 1952 gzip decoding.
+  // Pass windowBits = 15 + 16 to require RFC 1952 gzip decoding.
   if (wq_zlib.inflateInit2_(&zs, 15 + 16, wq_zlib.zlibVersion(), (int)sizeof zs) != 0) {
     free(in_buf);
     return io_fail(e, ENOMEM, "gzip: inflateInit2 failed");
@@ -1490,14 +1465,14 @@ Term wq_gzip_decompress_run(Env e, Term* f, IoWork* w) {
     size_t avail = cap - used;
     zs.avail_out = avail > 0x40000000u ? 0x40000000u : (unsigned int)avail;
     unsigned int before = zs.avail_out;
-    rc = wq_zlib.inflate(&zs, 0); // Z_NO_FLUSH
+    rc = wq_zlib.inflate(&zs, 0);
     used += (size_t)(before - zs.avail_out);
     if ((u64)used > limit) {
       err_code = EFBIG;
       err_why = "gzip: decompressed message exceeds max receive size";
       break;
     }
-    if (rc == 1) { // Z_STREAM_END
+    if (rc == 1) {
       if (zs.avail_in > 0) {
         err_code = EILSEQ;
         err_why = "gzip: unexpected trailing data after gzip stream";
@@ -1529,4 +1504,4 @@ static void __attribute__((constructor)) wq_gzip_decompress_use(void) {
 }
 #endif
 
-#endif // WIREQUILL_TRANSPORT_C
+#endif

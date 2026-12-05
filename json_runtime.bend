@@ -1,9 +1,6 @@
-# Pure Bend RFC 8259 JSON parser/serializer and canonical Proto3 JSON runtime.
 import Base
 import ./runtime.bend as R
 
-# Core JSON AST. Numbers keep their validated RFC 8259 lexeme so 64-bit
-# integers and IEEE 754 doubles never lose precision through F32.
 type Json is Data:
   JNull{}
   JBool{value: Bool}
@@ -14,10 +11,6 @@ type Json is Data:
 
 type JEntry is Data:
   JEntry{key: String, value: Json}
-
-# ---------------------------------------------------------------------------
-# Small character and string helpers
-# ---------------------------------------------------------------------------
 
 def is_ws(+c: U32) -> Bool:
   U32.is_eq(c, 32) || U32.is_eq(c, 9) || U32.is_eq(c, 10) || U32.is_eq(c, 13)
@@ -81,10 +74,6 @@ def is_zero_w64(w: R.Word64) -> Bool:
 
 def is_zero_f32(f: F32) -> Bool:
   U32.is_zero(F32.bits(f))
-
-# ---------------------------------------------------------------------------
-# RFC 8259 JSON Serializer
-# ---------------------------------------------------------------------------
 
 def escape_ctrl(+c: U32, acc: String) -> String:
   hi = hex_nibble(U32.and(U32.shrn(c, 4n), 15))
@@ -151,10 +140,6 @@ def stringify_go(+depth: Nat, xs: List<&2, StrItem>, acc: String) -> String:
 
 def stringify(j: Json) -> String:
   String.reverse(stringify_go(256n, [StrJson{j}], ""))
-
-# ---------------------------------------------------------------------------
-# RFC 8259 JSON Lexer (pure, structurally recursive on input String)
-# ---------------------------------------------------------------------------
 
 type Tok is Data:
   TLBrace{}
@@ -414,10 +399,6 @@ def lex_go(s: String, res: Result<&2, &2, String, LexAcc>) -> Result<&2, &2, Str
 def lex(s: String) -> Result<&2, &2, String, List<&2, Tok>>:
   lex_go(s, Done{LexAcc{LexIdle{}, Nil{}}})
 
-# ---------------------------------------------------------------------------
-# Explicit-stack JSON Parser (pure, structurally recursive on token list)
-# ---------------------------------------------------------------------------
-
 type Frame is Data:
   InArr{items_rev: List<&2, Json>}
   InObj{entries_rev: List<&2, JEntry>, key: String}
@@ -519,10 +500,6 @@ def parse(s: String) -> Result<&2, &2, String, Json>:
   do Result<&2, &2, String, Json>:
     toks : List<&2, Tok> <- lex(s)
     parse_toks_go(toks, Done{Parser{ExpectVal{}, Nil{}, 0}})
-
-# ---------------------------------------------------------------------------
-# 64-bit integer arithmetic and exact decimal integer conversion
-# ---------------------------------------------------------------------------
 
 def w64_neg(w: R.Word64) -> R.Word64:
   R.Word64{hi, +lo} = w
@@ -631,7 +608,6 @@ def w64_mul10_add(w: R.Word64, d: U32) -> Maybe<&2, R.Word64>:
   new_hi = U32.or(U32.shln(U32.and(q1, 65535), 16n), U32.and(q0, 65535))
   w64_mul10_fin(U32.is_zero(U32.shrn(q1, 16n)), new_hi, new_lo)
 
-# Signed small integer for decimal/binary exponents
 type SInt is Data:
   SInt{neg: Bool, mag: U32}
 
@@ -684,7 +660,6 @@ def sint_is_lt(a: SInt, b: SInt) -> Bool:
 def sint_is_gt(a: SInt, b: SInt) -> Bool:
   Cmp.is_gt(sint_cmp(a, b))
 
-# Parsed decimal number (shared by exact integer and IEEE 754 float/double parsers)
 type DecParts is Data:
   DecParts{neg: Bool, digits: String, exp10: SInt, sticky: Bool}
 
@@ -1031,10 +1006,6 @@ def json_to_string(j: Json) -> Result<&2, &2, String, String>:
     case JStr{s}: Done{s}
     case _: Fail{"Expected JSON string"}
 
-# ---------------------------------------------------------------------------
-# Pure base-2^15 BigUint for exact IEEE 754 float/double formatting & parsing
-# ---------------------------------------------------------------------------
-
 def big_strip_rev(xs: List<&2, U32>) -> List<&2, U32>:
   match xs:
     case Con{0, t}: big_strip_rev(t)
@@ -1257,10 +1228,6 @@ def big_from_decimal_go(s: String, acc: List<&2, U32>) -> List<&2, U32>:
 
 def big_from_decimal(s: String) -> List<&2, U32>:
   big_from_decimal_go(s, Nil{})
-
-# ---------------------------------------------------------------------------
-# Dragon4 shortest round-trip IEEE 754 binary32 & binary64 formatting
-# ---------------------------------------------------------------------------
 
 def div_digit_try_go(ge: Bool, r: List<&2, U32>, step: List<&2, U32>, bit: U32, d: U32) -> U32 & List<&2, U32>:
   match ge:
@@ -1516,10 +1483,6 @@ def float_to_json(f: F32) -> Json:
   +frac = U32.and(bits, 8388607)
   float_to_json_go(U32.is_eq(exp, 255), U32.is_zero(exp), U32.is_zero(frac), neg, exp, frac)
 
-# ---------------------------------------------------------------------------
-# Exact IEEE 754 binary32 & binary64 decimal parser
-# ---------------------------------------------------------------------------
-
 def w64_shl1_add(w: R.Word64, bit: U32) -> R.Word64:
   R.Word64{hi, +lo} = w
   carry = U32.shrn(lo, 31n)
@@ -1731,10 +1694,6 @@ def json_to_float(j: Json) -> Result<&2, &2, String, F32>:
     case JStr{s}: parse_float_str(s)
     case _: Fail{"Expected JSON number or float string for float field"}
 
-# ---------------------------------------------------------------------------
-# Base64 (standard output with padding; standard + URL-safe with/without pad input)
-# ---------------------------------------------------------------------------
-
 def b64_chr_go(+v: U32, up: Bool, low: Bool, dig: Bool, plus: Bool) -> Char:
   match up low dig plus:
     case True{} _ _ _: Chr{U32.add(65, v)}
@@ -1834,10 +1793,6 @@ def json_to_bytes(j: Json) -> Result<&2, &2, String, List<&2, U32>>:
     case JStr{s}: b64_dec_go(s, B64St{0, 0, 0, 0, True{}, Nil{}})
     case _: Fail{"Expected base64 JSON string for bytes field"}
 
-# ---------------------------------------------------------------------------
-# Well-Known Type helpers: Timestamp, Duration, FieldMask
-# ---------------------------------------------------------------------------
-
 def format_frac_go(z: Bool, ms: Bool, us: Bool, nanos: U32) -> String:
   match z ms us:
     case True{} _ _: ""
@@ -1852,8 +1807,6 @@ def format_frac_nanos(+nanos: U32) -> String:
     U32.is_zero(U32.mod(nanos, 1000)),
     nanos)
 
-# 64-bit unsigned division by 86400 (returns quotient <= 3652058 as U32 and rem < 86400)
-# 2^32 = 49710 * 86400 + 23296
 def div_mod_86400(w: R.Word64) -> U32 & U32:
   R.Word64{+hi, +lo} = w
   lo_q = U32.div(lo, 86400)
@@ -1863,7 +1816,6 @@ def div_mod_86400(w: R.Word64) -> U32 & U32:
   r = U32.mod(rem_sum, 86400)
   (q, r)
 
-# Multiply u32 <= 3652058 by 86400 into Word64 (86400 = 1 * 65536 + 20864)
 def mul_86400_w64(+days: U32) -> R.Word64:
   +d_hi = U32.shrn(days, 16n)
   +d_lo = U32.and(days, 65535)
@@ -1873,13 +1825,9 @@ def mul_86400_w64(+days: U32) -> R.Word64:
   hi = U32.add(d_hi, U32.shrn(p1, 16n))
   R.Word64{hi, lo}
 
-# Offset from 0001-01-01T00:00:00Z to 1970-01-01T00:00:00Z is 62135596800 seconds
-# 62135596800 = 14 * 2^32 + 2006054656
 def epoch_offset_w64() -> R.Word64:
   R.Word64{14, 2006054656}
 
-# Max seconds since 0001-01-01T00:00:00Z: 9999-12-31T23:59:59Z = 315537897599
-# 315537897599 = 73 * 2^32 + 2005284991
 def max_ts_offset_w64() -> R.Word64:
   R.Word64{73, 2005284991}
 
@@ -2129,7 +2077,6 @@ def parse_timestamp(j: Json) -> Result<&2, &2, String, SecNanos>:
     case JStr{s}: parse_timestamp_str(s)
     case _: Fail{"Expected RFC 3339 string for google.protobuf.Timestamp"}
 
-# Duration: max abs seconds = 315576000000 = 73 * 2^32 + 2043387392
 def max_dur_w64() -> R.Word64:
   R.Word64{73, 2043387392}
 
@@ -2222,7 +2169,6 @@ def parse_duration(j: Json) -> Result<&2, &2, String, SecNanos>:
     case JStr{s}: parse_duration_str(s)
     case _: Fail{"Expected duration string for google.protobuf.Duration"}
 
-# FieldMask snake_case <-> lowerCamelCase
 def snake_to_camel_go(s: String, cap: Bool, acc: String) -> String:
   match s:
     case SNil{}: String.reverse(acc)
@@ -2278,10 +2224,6 @@ def parse_field_mask(j: Json) -> Result<&2, &2, String, List<&2, String>>:
     case JStr{s}: parse_field_mask_list(String.split(s, ','), Nil{})
     case _: Fail{"Expected string for google.protobuf.FieldMask"}
 
-# ---------------------------------------------------------------------------
-# Generated message JSON indexing, reading, and emitting helpers
-# ---------------------------------------------------------------------------
-
 def expect_object(j: Json) -> Result<&2, &2, String, List<&2, JEntry>>:
   match j:
     case JObj{entries}: Done{entries}
@@ -2294,7 +2236,6 @@ def expect_empty_object(ignore_unknown: Bool, j: Json) -> Result<&2, &2, String,
     case False{} JObj{Con{JEntry{k, _}, _}}: Fail{"Unknown field in Empty: " ++ k}
     case _ _: Fail{"Expected JSON object for google.protobuf.Empty"}
 
-# Binary-trie index from U32 bucket key to list of (field_name, Json) entries.
 type JsonIndex is Data:
   JEmptyIndex{}
   JNode{here: List<&2, JEntry>, even: JsonIndex, odd: JsonIndex}
@@ -2373,7 +2314,6 @@ def bucket_go(idx: JsonIndex, done: Bool, is_ev: Bool, key: U32) -> List<&2, JEn
 def bucket(idx: JsonIndex, +key: U32) -> List<&2, JEntry>:
   bucket_go(idx, U32.is_zero(key), jidx_even(key), key)
 
-# Last JSON value in a bucket (for non-oneof fields)
 def last_entry_go(xs: List<&2, JEntry>, acc: Maybe<&2, Json>) -> Maybe<&2, Json>:
   match xs:
     case Nil{}: acc
@@ -2382,7 +2322,6 @@ def last_entry_go(xs: List<&2, JEntry>, acc: Maybe<&2, Json>) -> Maybe<&2, Json>
 def last_entry(xs: List<&2, JEntry>) -> Maybe<&2, Json>:
   last_entry_go(xs, None{})
 
-# Emitting helpers
 def emit_field_if(cond: Bool, name: String, val: Json, acc: List<&2, JEntry>) -> List<&2, JEntry>:
   match cond:
     case True{}: Con{JEntry{name, val}, acc}
@@ -2413,7 +2352,6 @@ def emit_map(~E: Data, ~to_pair: E -> JEntry, name: String, m: Map<&2, E>, acc: 
     case MTip{}: acc
     case other: Con{JEntry{name, JObj{map_entries_to_json_go(~E, ~to_pair, Map.values(&2, E, other), Nil{})}}, acc}
 
-# Reading helpers for generated from_json_value
 def read_scalar_m(~A: Data, ~parse_v: Json -> Result<&2, &2, String, A>, m: Maybe<&2, Json>, d: A) -> Result<&2, &2, String, A>:
   match m:
     case None{}: Done{d}
@@ -2598,7 +2536,6 @@ def read_repeated_enum(~A: Data, ~parse_opt: Bool -> Json -> Result<&2, &2, Stri
   ignore_unknown: Bool, allow_null: Bool, entries: List<&2, JEntry>) -> Result<&2, &2, String, List<&2, A>>:
   read_repeated_enum_m(~A, ~parse_opt, ignore_unknown, allow_null, last_entry(entries))
 
-# Map reading helpers
 def insert_entry_res(~E: Data, ~key_of: E -> String, item: Result<&2, &2, String, Maybe<&2, E>>,
   acc: Map<&2, E>) -> Result<&2, &2, String, Map<&2, E>>:
   match item:
@@ -2633,7 +2570,6 @@ def reject_null_in_map(allow_null: Bool, v: Json) -> Result<&2, &2, String, Json
     case False{} JNull{}: Fail{"null is not allowed as map value"}
     case _ other: Done{other}
 
-# Oneof reading helper: ensures at most one branch is non-null / active
 def oneof_step_res(-O: Data, cur: Maybe<&2, O>, next: Result<&2, &2, String, Maybe<&2, O>>) -> Result<&2, &2, String, Maybe<&2, O>>:
   match cur next:
     case _ Fail{e}: Fail{e}
@@ -2655,7 +2591,6 @@ def read_oneof(~O: Data, ~parse_branch: Bool -> String -> Json -> Result<&2, &2,
   ignore_unknown: Bool, entries: List<&2, JEntry>) -> Result<&2, &2, String, Maybe<&2, O>>:
   read_oneof_go(~O, ~parse_branch, ignore_unknown, entries, Done{None{}})
 
-# Enum helpers for generated enums
 def check_null_enum_num(z: Bool, ignore_unknown: Bool) -> Result<&2, &2, String, Maybe<&2, U32>>:
   match z ignore_unknown:
     case True{} _: Done{Some{0}}

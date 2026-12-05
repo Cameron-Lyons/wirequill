@@ -1,4 +1,3 @@
-# Wirequill async HTTP/2 connection engine over h2c (TCP / Unix sockets) and h2s (OpenSSL TLS ALPN "h2" + mTLS).
 # Adapted from bend-kube-runtime (MIT License, Copyright (c) 2026 Hung-Han (Henry) Chen),
 # extended with TLS full-duplex transport, PING/ACK correlation, graceful GOAWAY draining,
 # managed server shutdown, and tail-recursive large-payload collection.
@@ -48,9 +47,6 @@ type ServerCtrl is Data:
 
 def H2io.fuel() -> Nat:
   4294967295n
-
-# Plain socket (h2c) reader & writer
-# ----------------------------------
 
 type REv is Type:
   RGot{s: Socket, r: Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>}
@@ -121,9 +117,6 @@ def H2io.write(s: Socket, +wr: Chan(List<&2, U32>)) -> IO(Unit):
     m : Maybe<&1, List<&2, U32>> <- Chan.recv(List<&2, U32>, wr)
     H2io.writer(H2io.fuel(), H2io.fuel(), WGot{s, m}, wr)
 
-# TLS (h2s) reader & writer
-# -------------------------
-
 type TREv is Type:
   TRGot{r: Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>}
   TRSent{sent: Result<&1, &1, H2Msg, Unit>}
@@ -183,9 +176,6 @@ def H2io.tls_write(+tid: U32, +wr: Chan(List<&2, U32>)) -> IO(Unit):
     m : Maybe<&1, List<&2, U32>> <- Chan.recv(List<&2, U32>, wr)
     H2io.tls_writer(H2io.fuel(), H2io.fuel(), tid, TWGot{m}, wr)
 
-# Ping correlation helpers
-# ------------------------
-
 def H2io.bytes_eq(a: List<&2, U32>, b: List<&2, U32>) -> Bool:
   match a b:
     case Nil{} Nil{}: True{}
@@ -222,9 +212,6 @@ def H2io.resolve_ping(ps: List<&2, PingWait>, +target: List<&2, U32>) -> IO(List
     case Nil{}: IO.pure(List<&2, PingWait>, Nil{})
     case Con{PingWait{+d, ch}, +t}:
       H2io.resolve_ping_pick(H2io.bytes_eq(d, target), PingWait{d, ch}, t, H2io.resolve_ping(t, target))
-
-# Connection manager
-# ------------------
 
 type Applied is Data:
   Applied{c: T.H2, routes: List<&2, Route>, pings: List<&2, PingWait>, closing: Bool}
@@ -496,9 +483,6 @@ def H2io.conn_tls_hooked(+tid: U32, cfg: T.H2Cfg, +q: Maybe<&2, Chan(H2Req)>, ho
     H2io.tls_split(tid, dup_res, cfg, q, inbox, wr, hook)
     return inbox
 
-# Client connections (h2c and h2s)
-# --------------------------------
-
 def H2io.client(s: Socket) -> IO(Chan(H2Msg)):
   H2io.conn(s, T.H2.cfg(False{}), None{})
 
@@ -514,9 +498,6 @@ def H2io.drain(+conn: Chan(H2Msg)) -> IO(Unit):
   do IO<Unit>:
     r : Result<&1, &1, H2Msg, Unit> <- Chan.send(H2Msg, conn, MDrain{})
     return Unit{}
-
-# Client PING helper
-# ------------------
 
 def H2io.ping_finish(t0: Nat, got: Maybe<&1, Maybe<&1, Result<&2, &2, String, Unit>>>,
   back: Chan(Result<&2, &2, String, Unit>)) -> IO(Result<&2, &2, String, U32>):
@@ -575,9 +556,6 @@ def H2io.ping(+conn: Chan(H2Msg), timeout_ms: U32) -> IO(Result<&2, &2, String, 
     t0 : Nat <- IO.now()
     sent : Result<&1, &1, H2Msg, Unit> <- Chan.send(H2Msg, conn, MPing{payload, back})
     H2io.ping_sent(t0, timeout_ms, sent, back)
-
-# Server connection tracker (for graceful GOAWAY shutdown)
-# --------------------------------------------------------
 
 type TrackedConn is Data:
   TrackedConn{id: U32, inbox: Chan(H2Msg)}
@@ -663,9 +641,6 @@ def H2io.start_tracker(+ch: Chan(ConnEvent)) -> IO(Unit):
   do IO<Unit>:
     first : Maybe<&1, ConnEvent> <- Chan.recv(ConnEvent, ch)
     H2io.tracker_loop(H2io.fuel(), H2io.fuel(), TrackerStep{Nil{}, False{}, None{}, first}, ch)
-
-# Serving (unmanaged & managed h2c / h2s)
-# ---------------------------------------
 
 type AEv is Type:
   AGot{l: Listener, r: Result<&1, &1, U32 & String, Socket>}
@@ -827,9 +802,6 @@ def H2io.shutdown_server(ctrl: ServerCtrl, drain_timeout_ms: U32) -> IO(Unit):
         sent : Result<&1, &1, ConnEvent, Unit> <- Chan.send(ConnEvent, tracker, ConnDrain{drained})
         H2io.drain_wait(drain_timeout_ms, drained, tracker)
 
-# Whole-response call helper
-# --------------------------
-
 type H2Resp is Data:
   H2Resp{headers: List<&2, Hp.Header>, body: List<&2, U32>, trailers: List<&2, Hp.Header>}
 
@@ -838,7 +810,6 @@ def H2io.got_headers(r: H2Resp, hs: List<&2, Hp.Header>) -> H2Resp:
     case H2Resp{Nil{}, b, t}: H2Resp{hs, b, t}
     case H2Resp{h, b, t}: H2Resp{h, b, List.append(&2, Hp.Header, t, hs)}
 
-# Body is kept reversed while collecting (tail-recursive, O(1) stack for >4 MiB).
 def H2io.got_data(r: H2Resp, bs: List<&2, U32>) -> H2Resp:
   match r:
     case H2Resp{h, b, t}: H2Resp{h, List.reverse.go(&2, U32, bs, b), t}

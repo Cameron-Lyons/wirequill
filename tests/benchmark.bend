@@ -1,15 +1,8 @@
-# Lightweight throughput benchmark for Wirequill's pure codecs and framing:
-# protobuf wire (runtime.bend), ProtoJSON (json_runtime.bend), HPACK (hpack.bend),
-# and HTTP/2 framing (h2_wire.bend).
 import Base
 import ../runtime.bend as R
 import ../json_runtime.bend as J
 import ../hpack.bend as Hp
 import ../h2_wire.bend as Wire
-
-# ---------------------------------------------------------------------------
-# Sample payloads
-# ---------------------------------------------------------------------------
 
 def sample_wire_fields() -> List<&2, R.Field>:
   [ R.Field{1, R.Var{0, 42}},
@@ -52,10 +45,6 @@ def repeat_bytes(n: Nat, +bs: List<&2, U32>, acc: List<&2, U32>) -> List<&2, U32
   match n:
     case 0n: acc
     case 1n+p: repeat_bytes(p, bs, Wire.H2.append_bytes(bs, acc))
-
-# ---------------------------------------------------------------------------
-# Benchmark loops
-# ---------------------------------------------------------------------------
 
 def wire_len_opt(m: Maybe<&2, List<&2, R.Field>>) -> U32:
   match m:
@@ -145,10 +134,6 @@ def bench_h2_go(n: Nat, +payload: List<&2, U32>, acc: U32) -> U32:
       raw = Wire.H2.frame(0, 1, 3, payload)
       t = h2_fed_tag(Wire.H2.read(Wire.H2.rd_new(False{}), raw, 16384))
       bench_h2_go(p, payload, U32.add(acc, t))
-
-# ---------------------------------------------------------------------------
-# Timing & reporting
-# ---------------------------------------------------------------------------
 
 def nonzero_ms_go(z: Bool, ms: U32) -> U32:
   match z:

@@ -1,6 +1,3 @@
-# Wave 1 transport codec & limit integration suite (Transfer / Blob service):
-# - gzip message compression (request, response, bidirectional, streaming, wire flag/size check, unsupported/corrupt/bomb)
-# - Configurable max receive & send message size (custom small limits, default 4 MiB rejection, >4 MiB 4.4 MB round-trip)
 import Base
 import ./schema.bend as S
 import ./grpc_runtime.bend as GR
@@ -99,9 +96,6 @@ def blob_stream(ctx: GR.Context, blob: S.PB_demo_Blob) -> IO(GR.Outcome(List<&2,
 def handle_transfer(call: GR.Call) -> IO(Unit):
   S.PB_demo_Transfer.accept(S.PB_demo_Transfer.Handlers{blob_echo, blob_stream}, call)
 
-# 1. gzip compression tests
-# -------------------------
-
 def check_blob_resp(label: String, r: GR.ResponseOutcome(S.PB_demo_Blob), +want: List<&2, U32>) -> IO(Unit):
   match r:
     case Done{GR.CallResult{S.PB_demo_Blob{got}, _}}:
@@ -153,32 +147,27 @@ def test_gzip() -> IO(Unit):
         c_res : Result<&2, &2, GR.GStatus, Chan(H2.H2Msg)> <- GR.connect_h2c("127.0.0.1", port, 3000)
         +conn : Chan(H2.H2Msg) <- unwrap_conn("gzip connect", c_res)
 
-        # 1a. Both client & server use gzip (unary + streaming)
         +gz_opts : GR.CallOptions = GR.CallOptions.with_gzip(GR.CallOptions.default(5000))
         r_u : GR.ResponseOutcome(S.PB_demo_Blob) <- S.PB_demo_Transfer.call_with_options.Echo(conn, S.PB_demo_Blob{payload}, gz_opts)
         check_blob_resp("gzip both unary", r_u, payload)
         r_s : GR.ResponseOutcome(List<&2, S.PB_demo_Blob>) <- S.PB_demo_Transfer.call_with_options.Stream(conn, S.PB_demo_Blob{payload}, gz_opts)
         check_blob_stream("gzip both stream", r_s, payload)
 
-        # 1b. Client uncompressed request -> server gzip response
         r_srv_only : GR.ResponseOutcome(S.PB_demo_Blob) <-
           S.PB_demo_Transfer.call_with_options.Echo(conn, S.PB_demo_Blob{payload}, GR.CallOptions.default(5000))
         check_blob_resp("gzip server-only", r_srv_only, payload)
 
-        # 1c. Wire check: verify grpc-encoding: gzip, compressed flag 1, small compressed size
         gz_req : List<&2, U32> <- IO.try(List<&2, U32>, Tr.Transport.gzip_compress(pb_bytes))
         raw_hs : List<&2, Hp.Header> = List.append(&2, Hp.Header, GR.Grpc.call_headers(S.PB_demo_Transfer.path.Echo(), 5000),
           [Hp.Header{"grpc-encoding", "gzip"}])
         raw_resp : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn, raw_hs, GR.Grpc.frame_with(True{}, gz_req))
         check_raw_gzip_wire(raw_resp, 16384, pb_bytes)
 
-        # 1d. Unsupported grpc-encoding: snappy -> UNIMPLEMENTED (12)
         bad_enc_hs : List<&2, Hp.Header> = List.append(&2, Hp.Header, GR.Grpc.call_headers(S.PB_demo_Transfer.path.Echo(), 5000),
           [Hp.Header{"grpc-encoding", "snappy"}])
         bad_enc : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn, bad_enc_hs, GR.Grpc.frame_with(True{}, [1, 2, 3]))
         check_raw_status("gzip unsupported snappy", bad_enc, 12)
 
-        # Corrupt gzip payload -> INTERNAL (13)
         corrupt_hs : List<&2, Hp.Header> = List.append(&2, Hp.Header, GR.Grpc.call_headers(S.PB_demo_Transfer.path.Echo(), 5000),
           [Hp.Header{"grpc-encoding", "gzip"}])
         corrupt : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn, corrupt_hs, GR.Grpc.frame_with(True{}, [1, 2, 3, 4, 5]))
@@ -187,7 +176,6 @@ def test_gzip() -> IO(Unit):
         GR.close(conn)
         GR.ServerHandle.shutdown(handle, 3000))
 
-    # 1e. Gzip decompression bomb guard -> RESOURCE_EXHAUSTED (8)
     with_h2c(~handle_transfer, GR.ServeOptions.with_max_recv_size(GR.ServeOptions.default(), 4096),
       bport => bhandle => do IO<Unit>:
         bc_res : Result<&2, &2, GR.GStatus, Chan(H2.H2Msg)> <- GR.connect_h2c("127.0.0.1", bport, 3000)
@@ -201,9 +189,6 @@ def test_gzip() -> IO(Unit):
         check_raw_status("gzip bomb guard", bomb_resp, 8)
         GR.close(bconn)
         GR.ServerHandle.shutdown(bhandle, 3000))
-
-# 2. Configurable max receive & send message size tests (including >4 MiB!)
-# -------------------------------------------------------------------------
 
 def check_big_blob(label: String, r: GR.ResponseOutcome(S.PB_demo_Blob), +want_len: U32, +want_sum: U32) -> IO(Unit):
   match r:
@@ -221,7 +206,6 @@ def test_message_size_limits() -> IO(Unit):
   +big_data : List<&2, U32> = make_pattern(4400n, 1000n, 1)
   +big_sum : U32 = checksum(big_data)
   do IO<Unit>:
-    # 2a. Client max_send_size, max_recv_size, and default 4 MiB rejection
     with_h2c(~handle_transfer, GR.ServeOptions.default(), p1 => h1 => do IO<Unit>:
       c1_res : Result<&2, &2, GR.GStatus, Chan(H2.H2Msg)> <- GR.connect_h2c("127.0.0.1", p1, 3000)
       +c1 : Chan(H2.H2Msg) <- unwrap_conn("limits c1", c1_res)
@@ -241,7 +225,6 @@ def test_message_size_limits() -> IO(Unit):
       GR.close(c1)
       GR.ServerHandle.shutdown(h1, 3000))
 
-    # 2b. Server max_recv_size enforcement
     with_h2c(~handle_transfer, GR.ServeOptions.with_max_recv_size(GR.ServeOptions.default(), 1024),
       p2 => h2 => do IO<Unit>:
         c2_res : Result<&2, &2, GR.GStatus, Chan(H2.H2Msg)> <- GR.connect_h2c("127.0.0.1", p2, 3000)
@@ -252,7 +235,6 @@ def test_message_size_limits() -> IO(Unit):
         GR.close(c2)
         GR.ServerHandle.shutdown(h2, 3000))
 
-    # 2c. Server max_send_size enforcement
     with_h2c(~handle_transfer, GR.ServeOptions.with_max_send_size(GR.ServeOptions.default(), 1024),
       p3 => h3 => do IO<Unit>:
         c3_res : Result<&2, &2, GR.GStatus, Chan(H2.H2Msg)> <- GR.connect_h2c("127.0.0.1", p3, 3000)
@@ -263,7 +245,6 @@ def test_message_size_limits() -> IO(Unit):
         GR.close(c3)
         GR.ServerHandle.shutdown(h3, 3000))
 
-    # 2d. Raised 8 MiB limits round-trip a 4,400,000-byte (>4 MiB) payload cleanly!
     with_h2c(~handle_transfer,
       GR.ServeOptions.with_max_send_size(GR.ServeOptions.with_max_recv_size(GR.ServeOptions.default(), 8388608), 8388608),
       p4 => h4 => do IO<Unit>:

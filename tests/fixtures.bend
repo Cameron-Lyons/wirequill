@@ -1,4 +1,3 @@
-# Schema and text-format inputs consumed by protoc during the integration tests.
 import Base
 import ../tools/host.bend as Host
 

@@ -5,8 +5,6 @@ import bend-kit-protobuf@0.2.2.0/protobuf.bend as P
 import ../tools/host.bend as Host
 import ./fixtures.bend as Fixtures
 
-# Proc's raw interface represents each octet as one character, so binary data
-# passes unchanged between protoc and the generated Bend codec, including NULs.
 def succeeded(program: String, result: U32 & String & String) -> IO(String):
   match result:
     case (0, out, _): IO.pure(String, out)
@@ -104,8 +102,6 @@ def malformed(plugin: String) -> IO(Unit):
       Proc.run.bounded.raw(plugin, Nil{}, Nil{}, ".", SCon{Chr{128}, SNil{}}, 20000, 1048576))
     check_malformed(result)
 
-# Run the byte-pipe driver with the Bend CLI. The plugin and the generated
-# codec executable it exchanges data with are both native programs.
 def launch(args: List<String>) -> IO(Unit):
   match args:
     case [_, +bend, +protoc, +work, +fixtures, messages, types_dir, struct_dir]:

@@ -1,5 +1,3 @@
-# CLI ProtoJSON <-> wire converter paired with tests/grpc_interop.py to
-# cross-check Wirequill ProtoJSON against Python google.protobuf.json_format.
 import Base
 import ./wkt.bend as W
 import ./types.bend as T

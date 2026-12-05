@@ -447,7 +447,6 @@ def choice_reads_go(ms: List<&2, M.Field>, +choice: String, +stem: String, acc: 
       +num = U32.show(number)
       ty = bare(kind, target)
       selected = reads_blob(kind, num, wire(kind))
-      # Selected cases have a present, correctly tagged wire value.
       item = M.cat(["    case ", num, ":\n      do Maybe<&2, Maybe<&2, ", choice, ">>:\n        raw : R.Value <- ",
         selected, "\n        v : ", ty, " <- ", convert(kind, target, "get"), "(raw)\n        return Some{",
         choice_con(stem, f), "{v}}\n"])
@@ -575,8 +574,6 @@ def message_decls_rev(msgs: List<&2, M.Message>, +maps: Set(), +preserve: Bool, 
     case Nil{}: acc
     case Con{m, t}: message_decls_rev(t, maps, preserve, Con{u => message_decl(m, maps, preserve), acc})
 
-# Each enum is an open numeric type. Named constants and unknown numbers
-# therefore take exactly the same round trip, including negative int32 values.
 def constants_go(xs: List<&2, M.EnumValue>, +n: String, acc: String) -> String:
   match xs:
     case Nil{}: String.reverse(acc)

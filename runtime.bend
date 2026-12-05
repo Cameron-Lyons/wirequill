@@ -1,4 +1,3 @@
-# Adapter between bend-kit’s wire codec and the byte lists used by Bend gRPC.
 import Base
 import bend-kit-bytes@0.3.3.1/bytes.bend as B
 import bend-kit-protobuf@0.2.2.0/protobuf.bend as P
@@ -191,7 +190,6 @@ def wire_kind(v: Value) -> U32:
     case W32{w}: 5
     case Invalid{}: 7
 
-# Return both the value and its wire kind without copying Blob payloads.
 def tag_of(v: Value) -> Value & U32:
   match v:
     case Var{h, l}: (Var{h, l}, 0)

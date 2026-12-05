@@ -1,15 +1,8 @@
-# Deterministic seeded adversarial fuzz and property test suite for Wirequill's
-# pure parsers and codecs: protobuf wire (runtime.bend), ProtoJSON (json_runtime.bend),
-# HPACK (hpack.bend), and HTTP/2 framing/state machine (h2_wire.bend).
 import Base
 import ../runtime.bend as R
 import ../json_runtime.bend as J
 import ../hpack.bend as Hp
 import ../h2_wire.bend as Wire
-
-# ---------------------------------------------------------------------------
-# Deterministic xorshift32 PRNG and common helpers
-# ---------------------------------------------------------------------------
 
 def rng(seed: U32) -> U32:
   U32.add(U32.mul(seed, 1664525), 1013904223)
@@ -105,10 +98,6 @@ def check_none_fields(m: Maybe<&2, List<&2, R.Field>>) -> Bool:
   match m:
     case None{}: True{}
     case Some{_}: False{}
-
-# ---------------------------------------------------------------------------
-# 1. Protobuf wire fuzzing & property round-trips (runtime.bend)
-# ---------------------------------------------------------------------------
 
 type WireEq is Data:
   WEVal{a: R.Value, b: R.Value}
@@ -246,10 +235,6 @@ def fuzz_wire_roundtrip_go(n: Nat, seed: U32, ok: Bool) -> Result<&2, &2, String
 
 def fuzz_wire_roundtrip(n: Nat, seed: U32) -> Result<&2, &2, String, Unit>:
   fuzz_wire_roundtrip_go(n, seed, True{})
-
-# ---------------------------------------------------------------------------
-# 2. ProtoJSON fuzzing & property round-trips (json_runtime.bend)
-# ---------------------------------------------------------------------------
 
 def json_alphabet(idx: U32) -> Char:
   match idx:
@@ -532,7 +517,6 @@ def fuzz_json_trees_go(n: Nat, seed: U32, ok: Bool) -> Result<&2, &2, String, Un
 def fuzz_json_trees(n: Nat, seed: U32) -> Result<&2, &2, String, Unit>:
   fuzz_json_trees_go(n, seed, True{})
 
-# Scalar & WKT property round-trips
 def check_u32_rt_res(x: U32, r: Result<&2, &2, String, U32>) -> Bool:
   match r:
     case Done{y}: U32.is_eq(x, y)
@@ -710,10 +694,6 @@ def check_json_boundaries() -> Result<&2, &2, String, Unit>:
     _ : Unit <- require(check_json_bnd_wkts(), "ProtoJSON boundary WKTs failed")
     return Unit{}
 
-# ---------------------------------------------------------------------------
-# 3. HPACK fuzzing & round-trip property tests (hpack.bend)
-# ---------------------------------------------------------------------------
-
 def hp_touch(r: Result<&2, &2, String, Hp.HBlock>) -> U32:
   match r:
     case Fail{_}: 0
@@ -821,10 +801,6 @@ def fuzz_hpack_rt_state(n: Nat, seed: U32, st: HpStepRes) -> Result<&2, &2, Stri
 
 def fuzz_hpack_rt(n: Nat, seed: U32, enc: Hp.HEnc, dec: Hp.HDec) -> Result<&2, &2, String, Unit>:
   fuzz_hpack_rt_state(n, seed, HpStepOk{enc, dec})
-
-# ---------------------------------------------------------------------------
-# 4. HTTP/2 frame & state machine fuzzing & round-trips (h2_wire.bend)
-# ---------------------------------------------------------------------------
 
 def ffed_touch(f: Wire.FFed) -> U32:
   match f:
@@ -937,10 +913,6 @@ def fuzz_h2_frames_rt_go(n: Nat, seed: U32, ok: Bool) -> Result<&2, &2, String, 
 
 def fuzz_h2_frames_rt(n: Nat, seed: U32) -> Result<&2, &2, String, Unit>:
   fuzz_h2_frames_rt_go(n, seed, True{})
-
-# ---------------------------------------------------------------------------
-# Runner
-# ---------------------------------------------------------------------------
 
 def run_all() -> Result<&2, &2, String, U32>:
   s1 = fuzz_wire_random(U32.to_nat(400), 314159265, 0)
