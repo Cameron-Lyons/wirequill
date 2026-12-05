@@ -1,18 +1,19 @@
 import Base
 import ./model.bend as M
 
-def grpc_runtime_import(runtime_pkg: Maybe<&2, String>) -> String:
+def module_import(runtime_pkg: Maybe<&2, String>, file: String, alias: String) -> String:
   match runtime_pkg:
-    case None{}: "import ./grpc_runtime.bend as GR\n"
-    case Some{pkg}: "import " ++ pkg ++ "/grpc_runtime.bend as GR\n"
+    case None{}: "import ./" ++ file ++ " as " ++ alias ++ "\n"
+    case Some{pkg}: "import " ++ pkg ++ "/" ++ file ++ " as " ++ alias ++ "\n"
 
-def imports(has_services: Bool, runtime_pkg: Maybe<&2, String>) -> String:
+def imports(has_services: Bool, +runtime_pkg: Maybe<&2, String>) -> String:
   match has_services:
     case False{}: ""
     case True{}:
-      +hub = {"import 0xc8d18670ba37041507e7f53cc7972ec6/src/" : String}
-      M.cat([grpc_runtime_import(runtime_pkg),
-        hub, "grpc.bend as G\n", hub, "grpcio.bend as Rpc\n", hub, "h2io.bend as H2\n"])
+      M.cat([
+        module_import(runtime_pkg, "grpc_runtime.bend", "GR"),
+        module_import(runtime_pkg, "h2_conn.bend", "H2")
+      ])
 
 def payload(name: String, streamed: Bool) -> String:
   match streamed:
@@ -173,12 +174,12 @@ def dispatch_case(meta: Bool, req: String, resp: String, handle: String, upload:
 def dispatch_cases_go(methods: List<&2, M.Method>, +service: String, +meta: Bool, acc: String) -> String:
   match methods:
     case Nil{}:
-      String.reverse(String.reverse.go("        case _: Rpc.Grpc.finish(sink, G.GStatus{G.Grpc.unimplemented(), \"unknown RPC method\"})\n\n", acc))
+      String.reverse(String.reverse.go("        case _: GR.Grpc.finish(sink, GR.GStatus{GR.Grpc.unimplemented(), \"unknown RPC method\"})\n\n", acc))
     case Con{M.Method{+method, input, output, upload, streamed}, rest}:
       +req = M.name(input)
       case_text = M.cat([
         "        case ", wire_path(service, method), ":\n",
-        "          incoming = GR.read(~", req, ", ~", req, ".decode, cursor, G.GStatus{3, \"invalid protobuf request\"})\n          ",
+        "          incoming = GR.read(~", req, ", ~", req, ".decode, cursor, GR.GStatus{3, \"invalid protobuf request\"})\n          ",
         dispatch_case(meta, req, M.name(output), "handle_" ++ M.ident(method), upload, streamed), "\n"
       ])
       dispatch_cases_go(rest, service, meta, String.reverse.go(case_text, acc))
@@ -188,7 +189,7 @@ def handler_type(+name: String, methods: List<&2, M.Method>, style: MemberStyle)
 
 def route_source(+route: String, +handlers: String, labels: String, methods: List<&2, M.Method>, service: String, meta: Bool) -> String:
   M.cat([
-    "def ", route, "(handlers: ", handlers, ", path: String, cursor: GR.Cursor, ctx: GR.Context, +sink: Rpc.GSink) -> IO(Unit):\n",
+    "def ", route, "(handlers: ", handlers, ", path: String, cursor: GR.Cursor, ctx: GR.Context, +sink: GR.GSink) -> IO(Unit):\n",
     "  match handlers:\n    case ", handlers, "{", labels, "}:\n",
     "      match path:\n", dispatch_cases_go(methods, service, meta, "")
   ])
@@ -209,7 +210,7 @@ def server_routes(+name: String, +methods: List<&2, M.Method>, +labels: String, 
         handler_type(live, methods, Streaming{}),
         route_source(route, live, labels, methods, service, False{}),
         accept_source(name ++ ".accept_streaming", live, route),
-        "def ", name, ".route_stream(handlers: ", name, ".Handlers, path: String, cursor: GR.Cursor, ctx: GR.Context, sink: Rpc.GSink) -> IO(Unit):\n",
+        "def ", name, ".route_stream(handlers: ", name, ".Handlers, path: String, cursor: GR.Cursor, ctx: GR.Context, sink: GR.GSink) -> IO(Unit):\n",
         "  match handlers:\n    case ", name, ".Handlers{", labels, "}:\n",
         "      ", route, "(", live, "{", String.join(members_go(methods, Adapter{}, Nil{}), ", "), "}, path, cursor, ctx, sink)\n\n"
       ])
@@ -226,15 +227,15 @@ def service_code(service: M.Service) -> String:
         handler_type(handlers, methods, Buffered{}),
         server_routes(name, methods, labels, raw, has_server_stream(methods)),
         accept_source(name ++ ".accept", handlers, name ++ ".route_stream"),
-        "def ", name, ".route(handlers: ", handlers, ", path: String, bytes: List<&2, U32>, ctx: GR.Context, sink: Rpc.GSink) -> IO(Unit):\n",
+        "def ", name, ".route(handlers: ", handlers, ", path: String, bytes: List<&2, U32>, ctx: GR.Context, sink: GR.GSink) -> IO(Unit):\n",
         "  ", name, ".route_stream(handlers, path, GR.single_cursor(bytes), ctx, sink)\n\n",
-        "def ", name, ".dispatch(handlers: ", handlers, ", call: Rpc.GCall) -> IO(Unit):\n",
-        "  match call:\n    case Rpc.GCall{path, md, bytes, ms, sink}: ", name, ".route(handlers, path, bytes, GR.Context{md, ms}, sink)\n\n",
+        "def ", name, ".dispatch(handlers: ", handlers, ", call: GR.GCall) -> IO(Unit):\n",
+        "  match call:\n    case GR.GCall{path, md, bytes, ms, sink}: ", name, ".route(handlers, path, bytes, GR.Context{md, ms}, sink)\n\n",
         handler_type(meta_handlers, methods, Meta{}),
         route_source(name ++ ".route_meta", meta_handlers, labels, methods, raw, True{}),
         accept_source(name ++ ".accept_meta", meta_handlers, name ++ ".route_meta"),
-        "def ", name, ".dispatch_meta(handlers: ", meta_handlers, ", call: Rpc.GCall) -> IO(Unit):\n",
-        "  match call:\n    case Rpc.GCall{path, md, bytes, ms, sink}: ", name, ".route_meta(handlers, path, GR.single_cursor(bytes), GR.Context{md, ms}, sink)\n\n"
+        "def ", name, ".dispatch_meta(handlers: ", meta_handlers, ", call: GR.GCall) -> IO(Unit):\n",
+        "  match call:\n    case GR.GCall{path, md, bytes, ms, sink}: ", name, ".route_meta(handlers, path, GR.single_cursor(bytes), GR.Context{md, ms}, sink)\n\n"
       ])
 
 def emit_chunks_go(services: List<&2, M.Service>, acc: List<(Unit -> String)>) -> List<(Unit -> String)>:

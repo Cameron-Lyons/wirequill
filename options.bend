@@ -9,7 +9,13 @@ type Settings is Data:
 
 def module_name(+s: String) -> W.Checked(String):
   +lower = String.to_lower(s)
-  reserved = String.eq(lower, "runtime") || String.eq(lower, "message_values") || String.eq(lower, "grpc_runtime")
+  reserved = String.eq(lower, "runtime")
+    || String.eq(lower, "message_values")
+    || String.eq(lower, "grpc_runtime")
+    || String.eq(lower, "hpack")
+    || String.eq(lower, "h2_wire")
+    || String.eq(lower, "h2_conn")
+    || String.eq(lower, "transport")
   do W.Checked<String>:
     valid : Unit <- W.require(W.is_id(s), "module must be a single identifier")
     free : Unit <- W.require(Bool.not(reserved), "module conflicts with a generated support file: " ++ s)

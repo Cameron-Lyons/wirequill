@@ -31,8 +31,8 @@ def main() -> IO(Unit):
     check(is_ok(Opt.parse(""), "schema", False{}, None{}), "empty options failed")
     check(is_ok(Opt.parse("runtime_package=cameron-lyons-wirequill@0.2.0.0"), "schema", False{},
       Some{"cameron-lyons-wirequill@0.2.0.0"}), "valid 4-part runtime_package failed")
-    check(is_ok(Opt.parse("module=orders,preserve_unknown,runtime_package=0xc8d18670ba37041507e7f53cc7972ec6"),
-      "orders", True{}, Some{"0xc8d18670ba37041507e7f53cc7972ec6"}), "valid hex runtime_package combined failed")
+    check(is_ok(Opt.parse("module=orders,preserve_unknown,runtime_package=0x0123456789abcdef0123456789abcdef"),
+      "orders", True{}, Some{"0x0123456789abcdef0123456789abcdef"}), "valid hex runtime_package combined failed")
     check(is_ok(Opt.parse("runtime_package=a@0.0.0.0"), "schema", False{}, Some{"a@0.0.0.0"}), "minimal named package failed")
     check(is_fail(Opt.parse("runtime_package="), "runtime_package must be"), "accepted empty runtime_package")
     check(is_fail(Opt.parse("runtime_package=cameron-lyons-wirequill@0.2.0"), "runtime_package must be"), "accepted 3-part version")
@@ -48,3 +48,8 @@ def main() -> IO(Unit):
     check(is_fail(Opt.parse("runtime_package=0xzzzz"), "runtime_package must be"), "accepted non-hex hash")
     check(is_fail(Opt.parse("runtime_package=a@0.1.0.0,runtime_package=b@0.1.0.0"), "Duplicate generator parameter: runtime_package"),
       "accepted duplicate runtime_package")
+    check(is_fail(Opt.parse("module=hpack"), "support file"), "accepted reserved hpack module")
+    check(is_fail(Opt.parse("module=h2_wire"), "support file"), "accepted reserved h2_wire module")
+    check(is_fail(Opt.parse("module=h2_conn"), "support file"), "accepted reserved h2_conn module")
+    check(is_fail(Opt.parse("module=transport"), "support file"), "accepted reserved transport module")
+    check(is_fail(Opt.parse("module=grpc_runtime"), "support file"), "accepted reserved grpc_runtime module")

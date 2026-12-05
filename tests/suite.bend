@@ -32,12 +32,16 @@ def copy_text(from: String, to: String) -> IO(Unit):
     s : String <- Host.read_text(from)
     Host.write_text(to, s)
 
-def generated_test(+bend: String, src: String, +generated: String, +executable: String, args: List<String>) -> IO(Unit):
+def generated_test_with(+bend: String, src: String, +dst_name: String, +generated: String, +executable: String,
+  args: List<String>, timeout_ms: U32) -> IO(Unit):
   do IO<Unit>:
-    copy_text(src, generated ++ "/roundtrip.bend")
-    Host.command(bend, [generated ++ "/roundtrip.bend", "-o", executable])
-    result : U32 & (String & String) <- Host.run(executable, args, "", 20000)
+    copy_text(src, generated ++ "/" ++ dst_name)
+    Host.command(bend, [generated ++ "/" ++ dst_name, "-o", executable])
+    result : U32 & (String & String) <- Host.run(executable, args, "", timeout_ms)
     Host.checked(executable, result)
+
+def generated_test(+bend: String, src: String, +generated: String, +executable: String, args: List<String>) -> IO(Unit):
+  generated_test_with(bend, src, "roundtrip.bend", generated, executable, args, 30000)
 
 def generate(protoc: String, +alias: String, fixtures: String, dest: String, files: List<String>) -> IO(Unit):
   do IO<Unit>:
@@ -48,16 +52,34 @@ def generate(protoc: String, +alias: String, fixtures: String, dest: String, fil
 
 def check_listing(dir: String, result: U32 & (String & String)) -> IO(Unit):
   (code, outputs) = result
-  (names, err) = outputs
+  (+names, err) = outputs
+  expected = String.join([
+    "effs",
+    "grpc_runtime.bend",
+    "h2_conn.bend",
+    "h2_wire.bend",
+    "hpack.bend",
+    "message_values.bend",
+    "runtime.bend",
+    "schema.bend",
+    "transport.bend"
+  ], "\n") ++ "\n"
   do IO<Unit>:
     Host.checked("ls", (code, ("", err)))
-    require(String.eq(names, "grpc_runtime.bend\nmessage_values.bend\nruntime.bend\nschema.bend\n"),
-      "Unexpected generated file list: " ++ dir)
+    require(String.eq(names, expected),
+      "Unexpected generated file list in " ++ dir ++ ":\n" ++ names)
 
 def service_outputs(+first: String, again: String) -> IO(Unit):
   do IO<Unit>:
     listing : U32 & (String & String) <- Host.run("env", ["LC_ALL=C", "ls", "-1A", first], "", 10000)
     check_listing(first, listing)
+    equal_files("hpack.bend", first ++ "/hpack.bend")
+    equal_files("h2_wire.bend", first ++ "/h2_wire.bend")
+    equal_files("transport.bend", first ++ "/transport.bend")
+    equal_files("h2_conn.bend", first ++ "/h2_conn.bend")
+    equal_files("grpc_runtime.bend", first ++ "/grpc_runtime.bend")
+    equal_files("effs/transport.c", first ++ "/effs/transport.c")
+    equal_files("effs/transport.js", first ++ "/effs/transport.js")
     Host.command("diff", ["-qr", first, again])
 
 def check_failure(+expected: String, status: U32 & (String & String)) -> IO(Unit):
@@ -103,6 +125,11 @@ def messages(+bend: String, +protoc: String, +work: String, +fixtures: String) -
   do IO<Unit>:
     generate(protoc, "wirequill", fixtures, dir, ["fixture.proto"])
     absent(dir ++ "/grpc_runtime.bend")
+    absent(dir ++ "/hpack.bend")
+    absent(dir ++ "/h2_wire.bend")
+    absent(dir ++ "/h2_conn.bend")
+    absent(dir ++ "/transport.bend")
+    absent(dir ++ "/effs/transport.c")
     equal_files("runtime.bend", dir ++ "/runtime.bend")
     equal_files("message_values.bend", dir ++ "/message_values.bend")
     Host.command(bend, [dir ++ "/schema.bend", "--check-only"])
@@ -141,12 +168,14 @@ def check_runtime_package(+protoc: String, +fixtures: String, +msg_dir: String, 
   +plugin : String = "--plugin=build/protoc-gen-wirequill"
   +include = "-I" ++ fixtures
   +pkg : String = "cameron-lyons-wirequill@0.2.0.0"
-  +hash_pkg : String = "0xc8d18670ba37041507e7f53cc7972ec6"
+  +hash_pkg : String = "0x0123456789abcdef0123456789abcdef"
   do IO<Unit>:
     Host.command(protoc, [plugin, include, "--wirequill_out=" ++ msg_dir, "--wirequill_opt=runtime_package=" ++ pkg, "fixture.proto"])
     absent(msg_dir ++ "/runtime.bend")
     absent(msg_dir ++ "/message_values.bend")
     absent(msg_dir ++ "/grpc_runtime.bend")
+    absent(msg_dir ++ "/h2_conn.bend")
+    absent(msg_dir ++ "/effs/transport.c")
     +msg_src : String <- Host.read_text(msg_dir ++ "/schema.bend")
     require(String.contains(msg_src, "import " ++ pkg ++ "/runtime.bend as R\n"), "Missing package runtime import")
     require(String.contains(msg_src, "import " ++ pkg ++ "/message_values.bend as V\n"), "Missing package message_values import")
@@ -157,11 +186,19 @@ def check_runtime_package(+protoc: String, +fixtures: String, +msg_dir: String, 
     absent(rpc_dir ++ "/runtime.bend")
     absent(rpc_dir ++ "/message_values.bend")
     absent(rpc_dir ++ "/grpc_runtime.bend")
+    absent(rpc_dir ++ "/hpack.bend")
+    absent(rpc_dir ++ "/h2_wire.bend")
+    absent(rpc_dir ++ "/h2_conn.bend")
+    absent(rpc_dir ++ "/transport.bend")
+    absent(rpc_dir ++ "/effs/transport.c")
     +rpc_src : String <- Host.read_text(rpc_dir ++ "/rpc_pkg.bend")
     require(String.contains(rpc_src, "import " ++ hash_pkg ++ "/runtime.bend as R\n"), "Missing hash package runtime import")
     require(String.contains(rpc_src, "import " ++ hash_pkg ++ "/message_values.bend as V\n"), "Missing hash package message_values import")
     require(String.contains(rpc_src, "import " ++ hash_pkg ++ "/grpc_runtime.bend as GR\n"), "Missing hash package grpc_runtime import")
+    require(String.contains(rpc_src, "import " ++ hash_pkg ++ "/h2_conn.bend as H2\n"), "Missing hash package h2_conn import")
     require(Bool.not(String.contains(rpc_src, "import ./grpc_runtime.bend")), "Unexpected relative grpc_runtime import")
+    require(Bool.not(String.contains(rpc_src, "import ./h2_conn.bend")), "Unexpected relative h2_conn import")
+    require(Bool.not(String.contains(rpc_src, "0xc8d18670ba37041507e7f53cc7972ec6")), "Unexpected legacy bend-kube-runtime import")
 
 # Force the schema across multiple CodeGeneratorResponse.File records, then
 # import definitions from opposite ends of the reconstructed module.
@@ -233,39 +270,100 @@ def compatibility(+bend: String, +protoc: String, +fixtures: String, +dir: Strin
     absent(dir ++ "/schema.bend")
     generated_test(bend, "tests/compat/roundtrip.bend", dir, executable, Nil{})
 
-def suite(+work: String) -> IO(Unit):
-  +fixtures = work ++ "/fixtures"
+def generate_tls_certs(+certs: String) -> IO(Unit):
+  do IO<Unit>:
+    Host.write_text(certs ++ "/server.ext", String.join([
+      "basicConstraints=CA:FALSE",
+      "keyUsage=digitalSignature,keyEncipherment",
+      "extendedKeyUsage=serverAuth",
+      "subjectAltName=DNS:localhost,IP:127.0.0.1"
+    ], "\n") ++ "\n")
+    Host.write_text(certs ++ "/client.ext", String.join([
+      "basicConstraints=CA:FALSE",
+      "keyUsage=digitalSignature",
+      "extendedKeyUsage=clientAuth"
+    ], "\n") ++ "\n")
+    Host.command("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+      "-nodes", "-days", "2", "-subj", "/CN=Wirequill Test CA",
+      "-keyout", certs ++ "/ca.key", "-out", certs ++ "/ca.pem"])
+    Host.command("openssl", ["req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+      "-nodes", "-subj", "/CN=localhost",
+      "-keyout", certs ++ "/server.key", "-out", certs ++ "/server.csr"])
+    Host.command("openssl", ["x509", "-req", "-in", certs ++ "/server.csr",
+      "-CA", certs ++ "/ca.pem", "-CAkey", certs ++ "/ca.key", "-CAcreateserial",
+      "-days", "2", "-extfile", certs ++ "/server.ext", "-out", certs ++ "/server.pem"])
+    Host.command("openssl", ["req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+      "-nodes", "-subj", "/CN=wirequill-client",
+      "-keyout", certs ++ "/client.key", "-out", certs ++ "/client.csr"])
+    Host.command("openssl", ["x509", "-req", "-in", certs ++ "/client.csr",
+      "-CA", certs ++ "/ca.pem", "-CAkey", certs ++ "/ca.key", "-CAcreateserial",
+      "-days", "2", "-extfile", certs ++ "/client.ext", "-out", certs ++ "/client.pem"])
+    Host.command("openssl", ["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+      "-nodes", "-days", "2", "-subj", "/CN=Untrusted CA",
+      "-keyout", certs ++ "/other_ca.key", "-out", certs ++ "/other_ca.pem"])
+    Host.command("openssl", ["req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1",
+      "-nodes", "-subj", "/CN=untrusted-client",
+      "-keyout", certs ++ "/other_client.key", "-out", certs ++ "/other_client.csr"])
+    Host.command("openssl", ["x509", "-req", "-in", certs ++ "/other_client.csr",
+      "-CA", certs ++ "/other_ca.pem", "-CAkey", certs ++ "/other_ca.key", "-CAcreateserial",
+      "-days", "2", "-extfile", certs ++ "/client.ext", "-out", certs ++ "/other_client.pem"])
+
+def run_proto_tests(+bend: String, +protoc: String, +work: String, +fixtures: String) -> IO(Unit):
   +tree = work ++ "/recursive"
-  +grpc = work ++ "/grpc"
-  +again = work ++ "/rpc-repeat"
   +compat = work ++ "/compat"
   +large = work ++ "/large"
   +errors = work ++ "/errors"
   +pkg_msg = work ++ "/pkg-msg"
   +pkg_rpc = work ++ "/pkg-rpc"
   do IO<Unit>:
+    messages(bend, protoc, work, fixtures)
+    generate(protoc, "proto", fixtures, tree, ["tree.proto"])
+    generated_test(bend, "tests/recursive/roundtrip.bend", tree, work ++ "/tree-test", Nil{})
+    compatibility(bend, protoc, fixtures, compat, work ++ "/compat-test")
+    check_chunks(bend, protoc, fixtures, compat)
+    check_large_request(bend, protoc, work, fixtures, large)
+    check_runtime_package(protoc, fixtures, pkg_msg, pkg_rpc)
+    negative(protoc, fixtures, errors)
+
+def run_grpc_roundtrip(+bend: String, +protoc: String, +work: String, +fixtures: String) -> IO(Unit):
+  +grpc = work ++ "/grpc"
+  +again = work ++ "/rpc-repeat"
+  do IO<Unit>:
+    generate(protoc, "grpc", fixtures, grpc, ["echo.proto", "fixture.proto"])
+    generate(protoc, "wirequill", fixtures, again, ["echo.proto", "fixture.proto"])
+    service_outputs(grpc, again)
+    generated_test(bend, "tests/grpc/roundtrip.bend", grpc, work ++ "/grpc-test", [work ++ "/echo.sock"])
+
+def run_grpc_v1(+bend: String, +protoc: String, +work: String, +fixtures: String) -> IO(Unit):
+  +grpc_v1 = work ++ "/grpc-v1"
+  +certs = work ++ "/certs"
+  do IO<Unit>:
+    generate(protoc, "wirequill", fixtures, grpc_v1, ["echo.proto", "blob.proto"])
+    generate_tls_certs(certs)
+    generated_test_with(bend, "tests/grpc/transport_v1.bend", "transport_v1.bend", grpc_v1, work ++ "/transport-v1-test", [certs, work], 90000)
+
+def suite(+work: String) -> IO(Unit):
+  +fixtures = work ++ "/fixtures"
+  do IO<Unit>:
     +bend : String <- Host.tool("BEND", "bend")
     +protoc : String <- Host.tool("PROTOC", "protoc")
-    Host.command("mkdir", [fixtures, work ++ "/messages", work ++ "/types", work ++ "/struct", tree, grpc, again, errors, compat, large, pkg_msg, pkg_rpc])
+    Host.command("mkdir", [
+      fixtures, work ++ "/messages", work ++ "/types", work ++ "/struct",
+      work ++ "/recursive", work ++ "/grpc", work ++ "/grpc-v1", work ++ "/certs",
+      work ++ "/rpc-repeat", work ++ "/errors", work ++ "/compat", work ++ "/large",
+      work ++ "/pkg-msg", work ++ "/pkg-rpc"
+    ])
     Fixtures.write(fixtures)
     check_cli()
     Host.command(bend, ["tests/options.bend"])
     Host.command(bend, ["tests/descriptors.bend"])
     Host.command(bend, ["tests/runtime.bend", "-o", work ++ "/runtime-test"])
     Host.command(work ++ "/runtime-test", Nil{})
-    messages(bend, protoc, work, fixtures)
-    generate(protoc, "proto", fixtures, tree, ["tree.proto"])
-    generated_test(bend, "tests/recursive/roundtrip.bend", tree, work ++ "/tree-test", Nil{})
-    generate(protoc, "grpc", fixtures, grpc, ["echo.proto", "fixture.proto"])
-    generate(protoc, "wirequill", fixtures, again, ["echo.proto", "fixture.proto"])
-    service_outputs(grpc, again)
-    equal_files("grpc_runtime.bend", grpc ++ "/grpc_runtime.bend")
-    generated_test(bend, "tests/grpc/roundtrip.bend", grpc, work ++ "/grpc-test", [work ++ "/echo.sock"])
-    compatibility(bend, protoc, fixtures, compat, work ++ "/compat-test")
-    check_chunks(bend, protoc, fixtures, compat)
-    check_large_request(bend, protoc, work, fixtures, large)
-    check_runtime_package(protoc, fixtures, pkg_msg, pkg_rpc)
-    negative(protoc, fixtures, errors)
+    t_proto : Chan(Unit) <- IO.fork(Unit, run_proto_tests(bend, protoc, work, fixtures))
+    t_grpc : Chan(Unit) <- IO.fork(Unit, run_grpc_roundtrip(bend, protoc, work, fixtures))
+    run_grpc_v1(bend, protoc, work, fixtures)
+    IO.join(Unit, t_grpc)
+    IO.join(Unit, t_proto)
     IO.print("Protobuf interoperability, gRPC transport, and plugin error tests passed.")
 
 def launch(args: List<String>) -> IO(Unit):

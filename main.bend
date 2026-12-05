@@ -29,8 +29,14 @@ def finish(f: File, has_services: Bool) -> IO(Unit):
     case False{}: File.close(f)
     case True{}:
       do IO<Unit>:
-        last : File <- Resp.file(f, "grpc_runtime.bend", Assets.grpc_runtime())
-        File.close(last)
+        hp : File <- Resp.file(f, "hpack.bend", Assets.hpack())
+        hw : File <- Resp.file(hp, "h2_wire.bend", Assets.h2_wire())
+        tr : File <- Resp.file(hw, "transport.bend", Assets.transport())
+        hc : File <- Resp.file(tr, "h2_conn.bend", Assets.h2_conn())
+        gr : File <- Resp.file(hc, "grpc_runtime.bend", Assets.grpc_runtime())
+        ec : File <- Resp.file(gr, "effs/transport.c", Assets.effs_transport_c())
+        ej : File <- Resp.file(ec, "effs/transport.js", Assets.effs_transport_js())
+        File.close(ej)
 
 def emit_support(f: File, runtime_pkg: Maybe<&2, String>, has_services: Bool) -> IO(Unit):
   match runtime_pkg:

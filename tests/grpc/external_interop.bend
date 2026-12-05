@@ -1,9 +1,8 @@
 import Base
 import ./schema.bend as S
 import ./grpc_runtime.bend as GR
-import 0xc8d18670ba37041507e7f53cc7972ec6/src/grpc.bend as G
-import 0xc8d18670ba37041507e7f53cc7972ec6/src/h2io.bend as H2
-import 0xc8d18670ba37041507e7f53cc7972ec6/src/http.bend as Http
+import ./h2_conn.bend as H2
+import ./hpack.bend as Hp
 
 def require(ok: Bool, why: String) -> IO(Unit):
   match ok:
@@ -17,7 +16,7 @@ def maybe_eq(got: Maybe<&2, String>, expected: String) -> Bool:
 
 def has_no_headers(meta: GR.ResponseMeta) -> Bool:
   match meta:
-    case GR.ResponseMeta{hs, _}: List.is_empty(&2, Http.Header, hs)
+    case GR.ResponseMeta{hs, _}: List.is_empty(&2, Hp.Header, hs)
 
 def sum(values: List<&2, S.PB_demo_Value>, acc: U32) -> U32:
   match values:
@@ -38,14 +37,14 @@ def srv_say(ctx: GR.Context, value: S.PB_demo_Value) -> IO(GR.ServerReply<S.PB_d
   match value:
     case S.PB_demo_Value{13}:
       IO.pure(GR.ServerReply<S.PB_demo_Value>, GR.ServerReply.err(S.PB_demo_Value,
-        G.GStatus{7, "denied: café 100%\nnext"},
-        [Http.Header{"x-err-init", "before-abort"}],
-        [Http.Header{"x-err-trail", "after-abort"}]))
+        GR.GStatus{7, "denied: café 100%\nnext"},
+        [Hp.Header{"x-err-init", "before-abort"}],
+        [Hp.Header{"x-err-trail", "after-abort"}]))
     case S.PB_demo_Value{14}:
       IO.pure(GR.ServerReply<S.PB_demo_Value>, GR.ServerReply.err(S.PB_demo_Value,
-        G.GStatus{5, "missing item 50%"},
+        GR.GStatus{5, "missing item 50%"},
         Nil{},
-        [Http.Header{"x-err-trail", "trailers-only"}]))
+        [Hp.Header{"x-err-trail", "trailers-only"}]))
     case S.PB_demo_Value{99}:
       do IO<GR.ServerReply<S.PB_demo_Value>>:
         IO.sleep(500)
@@ -59,13 +58,13 @@ def srv_say(ctx: GR.Context, value: S.PB_demo_Value) -> IO(GR.ServerReply<S.PB_d
       IO.pure(GR.ServerReply<S.PB_demo_Value>, GR.ServerReply.ok(S.PB_demo_Value,
         v,
         [
-          Http.Header{"x-seen-authority", auth},
-          Http.Header{"x-echo-client-id", cid},
-          Http.Header{"x-seen-timeout-ms", tms}
+          Hp.Header{"x-seen-authority", auth},
+          Hp.Header{"x-echo-client-id", cid},
+          Hp.Header{"x-seen-timeout-ms", tms}
         ],
         [
-          Http.Header{"x-echo-multi", multi},
-          Http.Header{"x-server-trail", "unary-ok"}
+          Hp.Header{"x-echo-multi", multi},
+          Hp.Header{"x-server-trail", "unary-ok"}
         ]))
 
 def srv_list(ctx: GR.Context, value: S.PB_demo_Value, out: GR.MetaWrite<S.PB_demo_Value>) -> IO(Unit):
@@ -75,11 +74,11 @@ def srv_list(ctx: GR.Context, value: S.PB_demo_Value, out: GR.MetaWrite<S.PB_dem
   GR.write_list_meta(~S.PB_demo_Value, GR.ServerReply.ok(List<&2, S.PB_demo_Value>,
     [S.PB_demo_Value{1}, value],
     [
-      Http.Header{"x-stream-init", "list-start"},
-      Http.Header{"x-seen-authority", auth},
-      Http.Header{"x-echo-client-id", cid}
+      Hp.Header{"x-stream-init", "list-start"},
+      Hp.Header{"x-seen-authority", auth},
+      Hp.Header{"x-echo-client-id", cid}
     ],
-    [Http.Header{"x-stream-trail", "list-end"}]), out)
+    [Hp.Header{"x-stream-trail", "list-end"}]), out)
 
 def srv_collect(ctx: GR.Context, input: IO(GR.Read<S.PB_demo_Value>)) -> IO(GR.ServerReply<S.PB_demo_Value>):
   +c : GR.Context = ctx
@@ -88,24 +87,24 @@ def srv_collect(ctx: GR.Context, input: IO(GR.Read<S.PB_demo_Value>)) -> IO(GR.S
   do IO<GR.ServerReply<S.PB_demo_Value>>:
     r : GR.Outcome(List<&2, S.PB_demo_Value>) <- GR.all(~S.PB_demo_Value, input)
     return GR.ServerReply{collected(r), GR.ResponseMeta{
-      [Http.Header{"x-collect-init", "collect-start"}, Http.Header{"x-seen-authority", auth}],
-      [Http.Header{"x-collect-trail", "collect-end"}, Http.Header{"x-echo-client-id", cid}]}}
+      [Hp.Header{"x-collect-init", "collect-start"}, Hp.Header{"x-seen-authority", auth}],
+      [Hp.Header{"x-collect-trail", "collect-end"}, Hp.Header{"x-echo-client-id", cid}]}}
 
 def echo_chat(fuel: Nat, item: GR.Read<S.PB_demo_Value>, out: GR.MetaWrite<S.PB_demo_Value>,
-  trailers: List<&2, Http.Header>) -> IO(Unit):
+  trailers: List<&2, Hp.Header>) -> IO(Unit):
   match fuel item out:
     case _ _ GR.FailedMetaWrite{_}: IO.pure(Unit, Unit{})
-    case _ GR.End{} GR.MetaWrite{_, _, finish}: finish(G.GStatus{0, ""}, trailers)
+    case _ GR.End{} GR.MetaWrite{_, _, finish}: finish(GR.GStatus{0, ""}, trailers)
     case _ GR.Refused{st} GR.MetaWrite{_, _, finish}: finish(st, trailers)
-    case 0n _ GR.MetaWrite{_, _, finish}: finish(G.GStatus{8, "stream limit exceeded"}, Nil{})
+    case 0n _ GR.MetaWrite{_, _, finish}: finish(GR.GStatus{8, "stream limit exceeded"}, Nil{})
     case 1n+f GR.Item{v, next} GR.MetaWrite{_, send, _}:
       do IO<Unit>:
         w : GR.MetaWrite<S.PB_demo_Value> <- send(v)
         ev : GR.Read<S.PB_demo_Value> <- next(Unit{})
         echo_chat(f, ev, w, trailers)
 
-def start_chat(out: GR.MetaWrite<S.PB_demo_Value>, headers: List<&2, Http.Header>,
-  trailers: List<&2, Http.Header>, input: IO(GR.Read<S.PB_demo_Value>)) -> IO(Unit):
+def start_chat(out: GR.MetaWrite<S.PB_demo_Value>, headers: List<&2, Hp.Header>,
+  trailers: List<&2, Hp.Header>, input: IO(GR.Read<S.PB_demo_Value>)) -> IO(Unit):
   match out:
     case GR.FailedMetaWrite{_}: IO.pure(Unit, Unit{})
     case GR.MetaWrite{send_h, _, _}:
@@ -119,8 +118,8 @@ def srv_chat(ctx: GR.Context, input: IO(GR.Read<S.PB_demo_Value>), out: GR.MetaW
   auth = Maybe.default(&2, String, GR.Context.authority(c), "")
   cid = Maybe.default(&2, String, GR.Context.header(c, "x-client-id"), "")
   start_chat(out,
-    [Http.Header{"x-chat-init", "chat-start"}, Http.Header{"x-seen-authority", auth}],
-    [Http.Header{"x-chat-trail", "chat-end"}, Http.Header{"x-echo-client-id", cid}],
+    [Hp.Header{"x-chat-init", "chat-start"}, Hp.Header{"x-seen-authority", auth}],
+    [Hp.Header{"x-chat-trail", "chat-end"}, Hp.Header{"x-echo-client-id", cid}],
     input)
 
 def handle_server(call: GR.Call) -> IO(Unit):
@@ -146,7 +145,7 @@ def check_unary(r: GR.ResponseOutcome(S.PB_demo_Value)) -> IO(Unit):
         && String.eq(got_trail, "unary-ok")
       require(ok, "unary interop metadata or authority mismatch: auth=" ++ got_auth
         ++ " cid=" ++ got_cid ++ " multi=" ++ got_multi ++ " trail=" ++ got_trail)
-    case Fail{GR.CallError{G.GStatus{code, msg}, _}}:
+    case Fail{GR.CallError{GR.GStatus{code, msg}, _}}:
       IO.die(Unit, 1, "unary interop failed: " ++ U32.show(code) ++ " " ++ msg)
     case _: IO.die(Unit, 1, "unary interop wrong payload")
 
@@ -158,16 +157,16 @@ def check_list(r: GR.ResponseOutcome(List<&2, S.PB_demo_Value>)) -> IO(Unit):
         && maybe_eq(GR.ResponseMeta.header(meta, "x-echo-client-id"), "bend-list")
         && maybe_eq(GR.ResponseMeta.trailer(meta, "x-stream-trail"), "list-end")
       require(ok, "server-stream interop metadata mismatch")
-    case Fail{GR.CallError{G.GStatus{code, msg}, _}}:
+    case Fail{GR.CallError{GR.GStatus{code, msg}, _}}:
       IO.die(Unit, 1, "server-stream interop failed: " ++ U32.show(code) ++ " " ++ msg)
     case _: IO.die(Unit, 1, "server-stream interop wrong payload")
 
 def check_stream_end(ev: GR.MetaRead<S.PB_demo_Value>, first_ok: Bool) -> GR.ResponseOutcome(S.PB_demo_Value):
   match ev first_ok:
     case GR.MetaEnd{meta} True{}: Done{GR.CallResult{S.PB_demo_Value{42}, meta}}
-    case GR.MetaEnd{meta} False{}: Fail{GR.CallError{G.GStatus{13, "missing init header on first item"}, meta}}
+    case GR.MetaEnd{meta} False{}: Fail{GR.CallError{GR.GStatus{13, "missing init header on first item"}, meta}}
     case GR.MetaRefused{err} _: Fail{err}
-    case GR.MetaItem{_, _, _} _: Fail{GR.CallError{G.GStatus{13, "unexpected extra stream item"}, GR.ResponseMeta.empty()}}
+    case GR.MetaItem{_, _, _} _: Fail{GR.CallError{GR.GStatus{13, "unexpected extra stream item"}, GR.ResponseMeta.empty()}}
 
 def consume_list_second(ev: GR.MetaRead<S.PB_demo_Value>, first_ok: Bool) -> IO(GR.ResponseOutcome(S.PB_demo_Value)):
   match ev:
@@ -176,7 +175,7 @@ def consume_list_second(ev: GR.MetaRead<S.PB_demo_Value>, first_ok: Bool) -> IO(
         end_ev : GR.MetaRead<S.PB_demo_Value> <- next(Unit{})
         return check_stream_end(end_ev, first_ok)
     case GR.MetaRefused{err}: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{err})
-    case _: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{GR.CallError{G.GStatus{13, "wrong second stream item"}, GR.ResponseMeta.empty()}})
+    case _: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{GR.CallError{GR.GStatus{13, "wrong second stream item"}, GR.ResponseMeta.empty()}})
 
 def consume_list_first(ev: GR.MetaRead<S.PB_demo_Value>) -> IO(GR.ResponseOutcome(S.PB_demo_Value)):
   match ev:
@@ -186,7 +185,7 @@ def consume_list_first(ev: GR.MetaRead<S.PB_demo_Value>) -> IO(GR.ResponseOutcom
         second : GR.MetaRead<S.PB_demo_Value> <- next(Unit{})
         consume_list_second(second, first_ok)
     case GR.MetaRefused{err}: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{err})
-    case _: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{GR.CallError{G.GStatus{13, "wrong first stream item"}, GR.ResponseMeta.empty()}})
+    case _: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{GR.CallError{GR.GStatus{13, "wrong first stream item"}, GR.ResponseMeta.empty()}})
 
 def check_stream_live(r: GR.ResponseOutcome(S.PB_demo_Value)) -> IO(Unit):
   match r:
@@ -194,7 +193,7 @@ def check_stream_live(r: GR.ResponseOutcome(S.PB_demo_Value)) -> IO(Unit):
       ok = maybe_eq(GR.ResponseMeta.header(meta, "x-stream-init"), "list-start")
         && maybe_eq(GR.ResponseMeta.trailer(meta, "x-stream-trail"), "list-end")
       require(ok, "incremental server-stream interop metadata mismatch")
-    case Fail{GR.CallError{G.GStatus{code, msg}, _}}:
+    case Fail{GR.CallError{GR.GStatus{code, msg}, _}}:
       IO.die(Unit, 1, "incremental server-stream failed: " ++ U32.show(code) ++ " " ++ msg)
     case _: IO.die(Unit, 1, "incremental server-stream wrong payload")
 
@@ -206,14 +205,14 @@ def check_collect(r: GR.ResponseOutcome(S.PB_demo_Value)) -> IO(Unit):
         && maybe_eq(GR.ResponseMeta.trailer(meta, "x-collect-trail"), "collect-end")
         && maybe_eq(GR.ResponseMeta.trailer(meta, "x-echo-client-id"), "bend-collect")
       require(ok, "client-stream interop metadata mismatch")
-    case Fail{GR.CallError{G.GStatus{code, msg}, _}}:
+    case Fail{GR.CallError{GR.GStatus{code, msg}, _}}:
       IO.die(Unit, 1, "client-stream interop failed: " ++ U32.show(code) ++ " " ++ msg)
     case _: IO.die(Unit, 1, "client-stream interop wrong payload")
 
-def chat_second_go(ok_h: Bool, hs: List<&2, Http.Header>, next: Unit -> IO(GR.MetaRead<S.PB_demo_Value>),
+def chat_second_go(ok_h: Bool, hs: List<&2, Hp.Header>, next: Unit -> IO(GR.MetaRead<S.PB_demo_Value>),
   writer: GR.Write<S.PB_demo_Value>) -> IO(GR.ResponseOutcome(S.PB_demo_Value)):
   match ok_h:
-    case False{}: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{GR.CallError{G.GStatus{13, "missing x-chat-init"}, GR.ResponseMeta{hs, Nil{}}}})
+    case False{}: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{GR.CallError{GR.GStatus{13, "missing x-chat-init"}, GR.ResponseMeta{hs, Nil{}}}})
     case True{}: GR.client_one_meta(~S.PB_demo_Value, ~S.PB_demo_Value, [S.PB_demo_Value{42}], writer, next(Unit{}))
 
 def chat_second(first: GR.MetaRead<S.PB_demo_Value>, writer: GR.Write<S.PB_demo_Value>) -> IO(GR.ResponseOutcome(S.PB_demo_Value)):
@@ -221,7 +220,7 @@ def chat_second(first: GR.MetaRead<S.PB_demo_Value>, writer: GR.Write<S.PB_demo_
     case GR.MetaItem{S.PB_demo_Value{1}, +hs, next}:
       chat_second_go(maybe_eq(GR.header(hs, "x-chat-init"), "chat-start"), hs, next, writer)
     case GR.MetaRefused{err}: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{err})
-    case _: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{GR.CallError{G.GStatus{13, "wrong first duplex chat item"}, GR.ResponseMeta.empty()}})
+    case _: IO.pure(GR.ResponseOutcome(S.PB_demo_Value), Fail{GR.CallError{GR.GStatus{13, "wrong first duplex chat item"}, GR.ResponseMeta.empty()}})
 
 def chat_duplex(out: GR.Write<S.PB_demo_Value>, input: IO(GR.MetaRead<S.PB_demo_Value>)) -> IO(GR.ResponseOutcome(S.PB_demo_Value)):
   match out:
@@ -240,7 +239,7 @@ def check_chat_duplex(r: GR.ResponseOutcome(S.PB_demo_Value)) -> IO(Unit):
         && maybe_eq(GR.ResponseMeta.trailer(meta, "x-chat-trail"), "chat-end")
         && maybe_eq(GR.ResponseMeta.trailer(meta, "x-echo-client-id"), "bend-chat")
       require(ok, "duplex bidi-stream interop metadata mismatch")
-    case Fail{GR.CallError{G.GStatus{code, msg}, _}}:
+    case Fail{GR.CallError{GR.GStatus{code, msg}, _}}:
       IO.die(Unit, 1, "duplex bidi-stream interop failed: " ++ U32.show(code) ++ " " ++ msg)
     case _: IO.die(Unit, 1, "duplex bidi-stream interop wrong payload")
 
@@ -254,30 +253,30 @@ def check_chat_batch(r: GR.ResponseOutcome(List<&2, S.PB_demo_Value>)) -> IO(Uni
 
 def check_err_with_init(r: GR.ResponseOutcome(S.PB_demo_Value)) -> IO(Unit):
   match r:
-    case Fail{GR.CallError{G.GStatus{7, +msg}, +meta}}:
+    case Fail{GR.CallError{GR.GStatus{7, +msg}, +meta}}:
       ok = String.eq(msg, "denied: café 100%\nnext")
         && maybe_eq(GR.ResponseMeta.header(meta, "x-err-init"), "before-abort")
         && maybe_eq(GR.ResponseMeta.trailer(meta, "x-err-trail"), "after-abort")
       require(ok, "error status/message/metadata mismatch: " ++ msg)
-    case Fail{GR.CallError{G.GStatus{code, msg}, _}}:
+    case Fail{GR.CallError{GR.GStatus{code, msg}, _}}:
       IO.die(Unit, 1, "wrong error status: " ++ U32.show(code) ++ " " ++ msg)
     case Done{_}: IO.die(Unit, 1, "expected PERMISSION_DENIED error")
 
 def check_err_trailers_only(r: GR.ResponseOutcome(S.PB_demo_Value)) -> IO(Unit):
   match r:
-    case Fail{GR.CallError{G.GStatus{5, +msg}, +meta}}:
+    case Fail{GR.CallError{GR.GStatus{5, +msg}, +meta}}:
       ok = String.eq(msg, "missing item 50%")
         && has_no_headers(meta)
         && maybe_eq(GR.ResponseMeta.trailer(meta, "x-err-trail"), "trailers-only")
       require(ok, "trailers-only error mismatch: " ++ msg)
-    case Fail{GR.CallError{G.GStatus{code, msg}, _}}:
+    case Fail{GR.CallError{GR.GStatus{code, msg}, _}}:
       IO.die(Unit, 1, "wrong trailers-only error status: " ++ U32.show(code) ++ " " ++ msg)
     case Done{_}: IO.die(Unit, 1, "expected NOT_FOUND error")
 
 def check_timeout(r: GR.ResponseOutcome(S.PB_demo_Value)) -> IO(Unit):
   match r:
-    case Fail{GR.CallError{G.GStatus{4, _}, _}}: IO.pure(Unit, Unit{})
-    case Fail{GR.CallError{G.GStatus{code, msg}, _}}:
+    case Fail{GR.CallError{GR.GStatus{4, _}, _}}: IO.pure(Unit, Unit{})
+    case Fail{GR.CallError{GR.GStatus{code, msg}, _}}:
       IO.die(Unit, 1, "expected DEADLINE_EXCEEDED (4), got " ++ U32.show(code) ++ " " ++ msg)
     case Done{_}: IO.die(Unit, 1, "expected DEADLINE_EXCEEDED error")
 
@@ -286,33 +285,33 @@ def run_client(port: U32) -> IO(Unit):
     sock : Socket <- IO.try(Socket, TCP.connect("127.0.0.1", port))
     +conn : Chan(H2.H2Msg) <- H2.H2io.client(sock)
     +unary_opts : GR.CallOptions = GR.CallOptions{"bend-client.interop.test:8443", [
-      Http.Header{"x-client-id", "bend-1"},
-      Http.Header{"x-multi", "one"},
-      Http.Header{"x-multi", "two"}
+      Hp.Header{"x-client-id", "bend-1"},
+      Hp.Header{"x-multi", "one"},
+      Hp.Header{"x-multi", "two"}
     ], 5000}
     r_u : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{42}, unary_opts)
     check_unary(r_u)
     list_opts : GR.CallOptions = GR.CallOptions{"bend-stream.interop.test:8443", [
-      Http.Header{"x-client-id", "bend-list"}
+      Hp.Header{"x-client-id", "bend-list"}
     ], 5000}
     r_l : GR.ResponseOutcome(List<&2, S.PB_demo_Value>) <- S.PB_demo_Echo.call_with_options.List(conn, S.PB_demo_Value{42}, list_opts)
     check_list(r_l)
     r_ls : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.stream_with_options.List(~S.PB_demo_Value, conn, S.PB_demo_Value{42},
       input => IO.bind(GR.MetaRead<S.PB_demo_Value>, GR.ResponseOutcome(S.PB_demo_Value), input, consume_list_first),
-      GR.CallOptions{"bend-stream.interop.test:8443", [Http.Header{"x-client-id", "bend-list"}], 5000})
+      GR.CallOptions{"bend-stream.interop.test:8443", [Hp.Header{"x-client-id", "bend-list"}], 5000})
     check_stream_live(r_ls)
     col_opts : GR.CallOptions = GR.CallOptions{"bend-collect.interop.test:8443", [
-      Http.Header{"x-client-id", "bend-collect"}
+      Hp.Header{"x-client-id", "bend-collect"}
     ], 5000}
     r_c : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Collect(conn, [S.PB_demo_Value{12}, S.PB_demo_Value{30}], col_opts)
     check_collect(r_c)
     chat_opts : GR.CallOptions = GR.CallOptions{"bend-chat.interop.test:8443", [
-      Http.Header{"x-client-id", "bend-chat"}
+      Hp.Header{"x-client-id", "bend-chat"}
     ], 5000}
     r_bd : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.exchange_with_options.Chat(~S.PB_demo_Value, conn, chat_duplex, chat_opts)
     check_chat_duplex(r_bd)
     r_bb : GR.ResponseOutcome(List<&2, S.PB_demo_Value>) <- S.PB_demo_Echo.call_with_options.Chat(conn, [S.PB_demo_Value{3}, S.PB_demo_Value{4}],
-      GR.CallOptions{"bend-chat.interop.test:8443", [Http.Header{"x-client-id", "bend-chat"}], 5000})
+      GR.CallOptions{"bend-chat.interop.test:8443", [Hp.Header{"x-client-id", "bend-chat"}], 5000})
     check_chat_batch(r_bb)
     r_e1 : GR.ResponseOutcome(S.PB_demo_Value) <- S.PB_demo_Echo.call_with_options.Say(conn, S.PB_demo_Value{13}, GR.CallOptions.default(5000))
     check_err_with_init(r_e1)

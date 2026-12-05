@@ -29,11 +29,14 @@ def literals(text: String, remaining: Nat, reversed: String, lines: Nat, buf: St
     case SCon{c, tail} 1n+p l:
       literals(tail, p, SCon{c, reversed}, l, buf, f)
 
-def module(f: File, +name: String) -> IO(File):
+def asset(f: File, file_path: String, def_name: String) -> IO(File):
   do IO<File>:
-    src : String <- Host.read_text(name ++ ".bend")
-    next : File <- write(f, "def " ++ name ++ "() -> String:\n  String.concat([\n")
+    src : String <- Host.read_text(file_path)
+    next : File <- write(f, "def " ++ def_name ++ "() -> String:\n  String.concat([\n")
     literals(src, 128n, "", 15n, "", next)
+
+def module(f: File, +name: String) -> IO(File):
+  asset(f, name ++ ".bend", name)
 
 def embed(path: String) -> IO(Unit):
   do IO<Unit>:
@@ -41,5 +44,11 @@ def embed(path: String) -> IO(Unit):
     start : File <- write(f, "import Base\n\n")
     r : File <- module(start, "runtime")
     v : File <- module(r, "message_values")
-    g : File <- module(v, "grpc_runtime")
-    File.close(g)
+    hp : File <- module(v, "hpack")
+    hw : File <- module(hp, "h2_wire")
+    tr : File <- module(hw, "transport")
+    hc : File <- module(tr, "h2_conn")
+    g : File <- module(hc, "grpc_runtime")
+    ec : File <- asset(g, "effs/transport.c", "effs_transport_c")
+    ej : File <- asset(ec, "effs/transport.js", "effs_transport_js")
+    File.close(ej)

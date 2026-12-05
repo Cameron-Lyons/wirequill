@@ -57,6 +57,21 @@ def echo() -> String:
     "}"
   ], "\n") ++ "\n"
 
+def blob() -> String:
+  String.join([
+    "syntax = \"proto3\";",
+    "package demo;",
+    "",
+    "message Blob {",
+    "  bytes data = 1;",
+    "}",
+    "",
+    "service Transfer {",
+    "  rpc Echo(Blob) returns (Blob);",
+    "  rpc Stream(Blob) returns (stream Blob);",
+    "}"
+  ], "\n") ++ "\n"
+
 def tree() -> String:
   String.join([
     "syntax = \"proto3\";",
@@ -183,6 +198,7 @@ def write(+dir: String) -> IO(Unit):
     save(dir ++ "/field_options.proto", field_options())
     save(dir ++ "/fixture.proto", item_schema())
     save(dir ++ "/echo.proto", echo())
+    save(dir ++ "/blob.proto", blob())
     save(dir ++ "/tree.proto", tree())
     save(dir ++ "/old.proto", legacy())
     save(dir ++ "/types.proto", types_schema())
