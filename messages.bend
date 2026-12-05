@@ -383,7 +383,7 @@ def message_decls_rev(msgs: List<&2, M.Message>, +maps: Set(), +preserve: Bool, 
     case Con{m, t}: message_decls_rev(t, maps, preserve, Con{u => message_decl(m, maps, preserve), acc})
 
 # Each enum is an open numeric type. Named constants and unknown numbers
-# therefore take exactly the same round trip, including negative int32 values.
+# therefore take the same round trip, including negative int32 values.
 def constants_go(xs: List<&2, M.EnumValue>, +n: String, acc: String) -> String:
   match xs:
     case Nil{}: String.reverse(acc)

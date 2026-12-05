@@ -150,7 +150,7 @@ def deadline(r: GR.Outcome(Unit)) -> IO(Unit):
     case _: IO.die(Unit, 1, "missing deadline status")
 
 # The handler waits for the client's acknowledgement before producing its
-# second value. Buffering on either side would keep the gate closed.
+# second value. If either side buffered, the handler would never receive it.
 def gated_list(gate: Chan(Unit), ctx: GR.Context, value: S.PB_demo_Value, output: GR.Write<S.PB_demo_Value>) -> IO(Unit):
   match output:
     case GR.FailedWrite{_}: IO.pure(Unit, Unit{})

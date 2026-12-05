@@ -1,4 +1,4 @@
-# Adapter between bend-kit’s wire codec and the byte lists used by Bend gRPC.
+# Adapter between bend-kit's wire codec and the byte lists used by Bend gRPC.
 import Base
 import bend-kit-bytes@0.3.3.1/bytes.bend as B
 import bend-kit-protobuf@0.2.2.0/protobuf.bend as P

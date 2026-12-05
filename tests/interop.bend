@@ -63,7 +63,7 @@ def malformed(plugin: String) -> IO(Unit):
       Proc.run.bounded.raw(plugin, Nil{}, Nil{}, ".", SCon{Chr{128}, SNil{}}, 20000, 1048576))
     check_malformed(result)
 
-# Run the byte-pipe driver with the Bend CLI. The plugin and the generated
+# Run the byte-stream helper with the Bend CLI. The plugin and the generated
 # codec executable it exchanges data with are both native programs.
 def launch(args: List<String>) -> IO(Unit):
   match args:
