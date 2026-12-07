@@ -1,0 +1,11 @@
+# Pure modules checked with `bend <mod> --check-only` in CI and release.
+# One path per line. Keep this list in sync when adding a pure module.
+main.bend
+runtime.bend
+message_values.bend
+json_runtime.bend
+hpack.bend
+h2_wire.bend
+options.bend
+tests/fuzz.bend
+tests/benchmark.bend
