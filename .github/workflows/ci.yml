@@ -27,6 +27,9 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Guard CI pin and timeout drift
+        run: bash tools/ci/verify-static.sh
+
       - name: Install Clang 23, Python venv, and OpenSSL
         working-directory: ${{ runner.temp }}
         run: |
@@ -43,18 +46,7 @@ jobs:
       - name: Install pinned compilers
         working-directory: ${{ runner.temp }}
         shell: bash
-        env:
-          BEND_VERSION: '2.0.40'
-          BEND_SHA256: c9ff8d67bd903fb6ad9a26b43d8a62c01021de82a44d55ce4a3dcd4732113d6b
-          PROTOC_VERSION: '36.2'
-          PROTOC_SHA256: 121f6c7afe1d4d0e3ea6aab9432038599250134cbf4474cb1167d2c7decd4278
-        run: |
-          curl -fsSL --retry 3 -o bend.tar.gz "https://github.com/bendlang/bend/releases/download/v${BEND_VERSION}/bend-${BEND_VERSION}-linux-x64.tar.gz"
-          curl -fsSL --retry 3 -o protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-linux-x86_64.zip"
-          printf '%s  %s\n' "$BEND_SHA256" bend.tar.gz "$PROTOC_SHA256" protoc.zip | sha256sum --check --strict
-          tar -xzf bend.tar.gz
-          unzip -q protoc.zip -d protoc
-          printf '%s\n' "$PWD/bend/bin" "$PWD/protoc/bin" >> "$GITHUB_PATH"
+        run: bash "${GITHUB_WORKSPACE}/tools/ci/install-toolchain.sh"
 
       - name: Build, check and test
         env:
@@ -65,12 +57,7 @@ jobs:
         shell: bash
         env:
           BEND_HOME: ${{ runner.temp }}/bend
-        run: |
-          set -euo pipefail
-          for mod in main.bend runtime.bend message_values.bend json_runtime.bend hpack.bend h2_wire.bend options.bend tests/fuzz.bend tests/benchmark.bend; do
-            echo "Checking ${mod}..."
-            bend "${mod}" --check-only
-          done
+        run: bash tools/ci/proof-check.sh
 
       - name: Adversarial fuzz and property tests
         shell: bash
@@ -103,22 +90,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Guard CI pin and timeout drift
+        run: bash tools/ci/verify-static.sh
+
       - name: Install pinned compilers
         working-directory: ${{ runner.temp }}
         shell: bash
-        env:
-          BEND_VERSION: '2.0.40'
-          BEND_SHA256: b2be003b041eb6cfc65326be18f79eb2e0bae2189be79a18c507e661b4b6900b
-          PROTOC_VERSION: '36.2'
-          PROTOC_SHA256: 9cd98a532c5c5e0c4161314de0225de27e4c8a323917b6ea7b1b714d3ae23466
-        run: |
-          set -euo pipefail
-          curl -fsSL --retry 3 -o bend.tar.gz "https://github.com/bendlang/bend/releases/download/v${BEND_VERSION}/bend-${BEND_VERSION}-darwin-arm64.tar.gz"
-          curl -fsSL --retry 3 -o protoc.zip "https://github.com/protocolbuffers/protobuf/releases/download/v${PROTOC_VERSION}/protoc-${PROTOC_VERSION}-osx-aarch_64.zip"
-          printf '%s  %s\n' "$BEND_SHA256" bend.tar.gz "$PROTOC_SHA256" protoc.zip | shasum -a 256 -c -
-          tar -xzf bend.tar.gz
-          unzip -q protoc.zip -d protoc
-          printf '%s\n' "$PWD/bend/bin" "$PWD/protoc/bin" >> "$GITHUB_PATH"
+        run: bash "${GITHUB_WORKSPACE}/tools/ci/install-toolchain.sh"
 
       - name: Build, check and test
         env:
@@ -129,12 +107,7 @@ jobs:
         shell: bash
         env:
           BEND_HOME: ${{ runner.temp }}/bend
-        run: |
-          set -euo pipefail
-          for mod in main.bend runtime.bend message_values.bend json_runtime.bend hpack.bend h2_wire.bend options.bend tests/fuzz.bend tests/benchmark.bend; do
-            echo "Checking ${mod}..."
-            bend "${mod}" --check-only
-          done
+        run: bash tools/ci/proof-check.sh
 
       - name: Adversarial fuzz and property tests
         shell: bash

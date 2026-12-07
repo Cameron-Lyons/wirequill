@@ -125,7 +125,7 @@ See [example schemas](tests/fixtures.bend), [ProtoJSON and Well-Known Type tests
 | HPACK stateful encode + decode (9 gRPC headers, Huffman) | ~49,500 ops/s (101 ms) |
 | HTTP/2 frame encode + streaming decode (256B DATA) | ~76,900 ops/s (65 ms) |
 
-GitHub Actions runs `Verify Wirequill (linux-x86_64)` on `ubuntu-26.04` with Clang 23 for `bend test.bend`, pure `--check-only` proofs, `tests/fuzz.bend`, and `tests/grpc_interop.py`. It also runs `Verify Wirequill (darwin-arm64)` on `macos-15` with Apple Clang for `bend test.bend`, pure `--check-only` proofs, and `tests/fuzz.bend`. Both jobs verify the SHA-256 digests of pinned Bend 2.0.40 and protoc 36.2. See the [CI workflow](.github/workflows/ci.yml) and [release workflow](.github/workflows/release.yml).
+GitHub Actions runs `Verify Wirequill (linux-x86_64)` on `ubuntu-26.04` with Clang 23 for `bend test.bend`, pure `--check-only` proofs, `tests/fuzz.bend`, and `tests/grpc_interop.py`. It also runs `Verify Wirequill (darwin-arm64)` on `macos-15` with Apple Clang for `bend test.bend`, pure `--check-only` proofs, and `tests/fuzz.bend`. Both jobs verify the SHA-256 digests of pinned Bend 2.0.40 and protoc 36.2 from [tools/ci/toolchain.env](tools/ci/toolchain.env), run [tools/ci/verify-static.sh](tools/ci/verify-static.sh) against workflow drift, and proof-check the modules in [tools/ci/proof-modules.txt](tools/ci/proof-modules.txt). See the [CI workflow](.github/workflows/ci.yml) and [release workflow](.github/workflows/release.yml).
 
 The Bend CLI runs the byte-stream helper with `bend-kit-process@0.5.2.1` to avoid a native compilation issue in that dependency on glibc 2.44. The test suite runs the plugin and generated bindings as native executables.
 
