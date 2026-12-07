@@ -108,7 +108,7 @@ See [example schemas](tests/fixtures.bend), [ProtoJSON and Well-Known Type tests
 - **Self-contained test suite.** Run `bend test.bend` from the project root without Python `grpcio`. It builds Wirequill, checks the generator and its imports with `--check-only`, exercises all three plugin names through `protoc`, verifies `runtime_package=` generation and validation, and compares two independent generations byte for byte. It also runs binary wire, ProtoJSON, Well-Known Type, and unknown-field tests alongside in-process HTTP/2 Unix, TCP `h2c`, and native TLS `h2s` and mTLS gRPC suites.
 - **Pure module proof checks (`--check-only`).** Every pure module has zero `@unsafe` and passes Bend's type, linearity, and termination checker with `ALL PROOFS CHECK`:
   ```
-  for m in main.bend runtime.bend message_values.bend json_runtime.bend hpack.bend h2_wire.bend options.bend tests/fuzz.bend tests/benchmark.bend; do
+  for m in main.bend model.bend request.bend response.bend descriptors.bend descriptor_wire.bend messages.bend services.bend runtime.bend message_values.bend json_runtime.bend hpack.bend h2_wire.bend options.bend build.bend test.bend tools/host.bend tools/embed.bend tests/fuzz.bend tests/benchmark.bend; do
     bend "$m" --check-only
   done
   ```

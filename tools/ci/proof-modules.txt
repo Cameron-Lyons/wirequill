@@ -1,11 +1,23 @@
 # Pure modules checked with `bend <mod> --check-only` in CI and release.
 # One path per line. Keep this list in sync when adding a pure module.
+# tools/ci/checks/proof-modules-complete.sh fails if a pure root/tool module is missing.
 main.bend
+model.bend
+request.bend
+response.bend
+descriptors.bend
+descriptor_wire.bend
+messages.bend
+services.bend
 runtime.bend
 message_values.bend
 json_runtime.bend
 hpack.bend
 h2_wire.bend
 options.bend
+build.bend
+test.bend
+tools/host.bend
+tools/embed.bend
 tests/fuzz.bend
 tests/benchmark.bend
