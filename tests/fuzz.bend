@@ -54,42 +54,7 @@ def require(ok: Bool, msg: String) -> Result<&2, &2, String, Unit>:
     case True{}: Done{Unit{}}
     case False{}: Fail{msg}
 
-def check_fail_j(r: Result<&2, &2, String, J.Json>) -> Bool:
-  match r:
-    case Fail{_}: True{}
-    case Done{_}: False{}
-
-def check_fail_u32(r: Result<&2, &2, String, U32>) -> Bool:
-  match r:
-    case Fail{_}: True{}
-    case Done{_}: False{}
-
-def check_fail_w64(r: Result<&2, &2, String, R.Word64>) -> Bool:
-  match r:
-    case Fail{_}: True{}
-    case Done{_}: False{}
-
-def check_fail_f32(r: Result<&2, &2, String, F32>) -> Bool:
-  match r:
-    case Fail{_}: True{}
-    case Done{_}: False{}
-
-def check_fail_bytes(r: Result<&2, &2, String, List<&2, U32>>) -> Bool:
-  match r:
-    case Fail{_}: True{}
-    case Done{_}: False{}
-
-def check_fail_sn(r: Result<&2, &2, String, J.SecNanos>) -> Bool:
-  match r:
-    case Fail{_}: True{}
-    case Done{_}: False{}
-
-def check_fail_strs(r: Result<&2, &2, String, List<&2, String>>) -> Bool:
-  match r:
-    case Fail{_}: True{}
-    case Done{_}: False{}
-
-def check_fail_hp(r: Result<&2, &2, String, Hp.HBlock>) -> Bool:
+def check_fail(-A: Data, r: Result<&2, &2, String, A>) -> Bool:
   match r:
     case Fail{_}: True{}
     case Done{_}: False{}
@@ -302,55 +267,55 @@ def fuzz_json_random(n: Nat, seed: U32, acc: U32) -> U32:
 
 def check_json_adv_syntax() -> Bool:
   deep = repeat_char(140n, Chr{91}, repeat_char(140n, Chr{93}, ""))
-  check_fail_j(J.parse(""))
-    && check_fail_j(J.parse("   "))
-    && check_fail_j(J.parse("{"))
-    && check_fail_j(J.parse("[1,2,]"))
-    && check_fail_j(J.parse("{\"a\":1,}"))
-    && check_fail_j(J.parse("01"))
-    && check_fail_j(J.parse("-01"))
-    && check_fail_j(J.parse(".5"))
-    && check_fail_j(J.parse("1."))
-    && check_fail_j(J.parse("1e"))
-    && check_fail_j(J.parse("1e+"))
-    && check_fail_j(J.parse("NaN"))
-    && check_fail_j(J.parse("Infinity"))
-    && check_fail_j(J.parse("true false"))
-    && check_fail_j(J.parse(deep))
+  check_fail(J.Json, J.parse(""))
+    && check_fail(J.Json, J.parse("   "))
+    && check_fail(J.Json, J.parse("{"))
+    && check_fail(J.Json, J.parse("[1,2,]"))
+    && check_fail(J.Json, J.parse("{\"a\":1,}"))
+    && check_fail(J.Json, J.parse("01"))
+    && check_fail(J.Json, J.parse("-01"))
+    && check_fail(J.Json, J.parse(".5"))
+    && check_fail(J.Json, J.parse("1."))
+    && check_fail(J.Json, J.parse("1e"))
+    && check_fail(J.Json, J.parse("1e+"))
+    && check_fail(J.Json, J.parse("NaN"))
+    && check_fail(J.Json, J.parse("Infinity"))
+    && check_fail(J.Json, J.parse("true false"))
+    && check_fail(J.Json, J.parse(deep))
 
 def check_json_adv_strings() -> Bool:
-  check_fail_j(J.parse("\"\\uD800\""))
-    && check_fail_j(J.parse("\"\\uDC00\""))
-    && check_fail_j(J.parse("\"\\uD800\\u0041\""))
-    && check_fail_j(J.parse("\"\\x41\""))
-    && check_fail_j(J.parse("\"unterminated"))
-    && check_fail_j(J.parse(SCon{Chr{34}, SCon{Chr{1}, SCon{Chr{34}, SNil{}}}}))
+  check_fail(J.Json, J.parse("\"\\uD800\""))
+    && check_fail(J.Json, J.parse("\"\\uDC00\""))
+    && check_fail(J.Json, J.parse("\"\\uD800\\u0041\""))
+    && check_fail(J.Json, J.parse("\"\\x41\""))
+    && check_fail(J.Json, J.parse("\"unterminated"))
+    && check_fail(J.Json, J.parse(SCon{Chr{34}, SCon{Chr{1}, SCon{Chr{34}, SNil{}}}}))
 
 def check_json_adv_scalars() -> Bool:
-  check_fail_u32(J.json_to_int32(J.JNum{"2147483648"}))
-    && check_fail_u32(J.json_to_int32(J.JNum{"-2147483649"}))
-    && check_fail_u32(J.json_to_int32(J.JNum{"1.5"}))
-    && check_fail_u32(J.json_to_uint32(J.JNum{"-1"}))
-    && check_fail_u32(J.json_to_uint32(J.JNum{"4294967296"}))
-    && check_fail_w64(J.json_to_int64(J.JStr{"9223372036854775808"}))
-    && check_fail_w64(J.json_to_int64(J.JStr{"-9223372036854775809"}))
-    && check_fail_w64(J.json_to_uint64(J.JStr{"-1"}))
-    && check_fail_w64(J.json_to_uint64(J.JStr{"18446744073709551616"}))
-    && check_fail_f32(J.json_to_float(J.JNum{"1e39"}))
-    && check_fail_w64(J.json_to_double(J.JNum{"1e309"}))
-    && check_fail_bytes(J.json_to_bytes(J.JStr{"!!!not-base64!!!"}))
-    && check_fail_bytes(J.json_to_bytes(J.JStr{"A"}))
+  check_fail(U32, J.json_to_int32(J.JNum{"2147483648"}))
+    && check_fail(U32, J.json_to_int32(J.JNum{"-2147483649"}))
+    && check_fail(U32, J.json_to_int32(J.JNum{"1.5"}))
+    && check_fail(U32, J.json_to_uint32(J.JNum{"-1"}))
+    && check_fail(U32, J.json_to_uint32(J.JNum{"4294967296"}))
+    && check_fail(R.Word64, J.json_to_int64(J.JStr{"9223372036854775808"}))
+    && check_fail(R.Word64, J.json_to_int64(J.JStr{"-9223372036854775809"}))
+    && check_fail(R.Word64, J.json_to_uint64(J.JStr{"-1"}))
+    && check_fail(R.Word64, J.json_to_uint64(J.JStr{"18446744073709551616"}))
+    && check_fail(F32, J.json_to_float(J.JNum{"1e39"}))
+    && check_fail(R.Word64, J.json_to_double(J.JNum{"1e309"}))
+    && check_fail(List<&2, U32>, J.json_to_bytes(J.JStr{"!!!not-base64!!!"}))
+    && check_fail(List<&2, U32>, J.json_to_bytes(J.JStr{"A"}))
 
 def check_json_adv_wkts() -> Bool:
-  check_fail_sn(J.parse_timestamp(J.JStr{"1970-01-01t00:00:00Z"}))
-    && check_fail_sn(J.parse_timestamp(J.JStr{"1970-01-01T00:00:00z"}))
-    && check_fail_sn(J.parse_timestamp(J.JStr{"0000-01-01T00:00:00Z"}))
-    && check_fail_sn(J.parse_timestamp(J.JStr{"2024-02-30T00:00:00Z"}))
-    && check_fail_sn(J.parse_duration(J.JStr{"1.5"}))
-    && check_fail_sn(J.parse_duration(J.JStr{"315576000001s"}))
-    && check_fail_strs(J.parse_field_mask(J.JStr{"foo_bar"}))
-    && check_fail_strs(J.parse_field_mask(J.JStr{"foo..bar"}))
-    && check_fail_strs(J.parse_field_mask(J.JStr{".foo"}))
+  check_fail(J.SecNanos, J.parse_timestamp(J.JStr{"1970-01-01t00:00:00Z"}))
+    && check_fail(J.SecNanos, J.parse_timestamp(J.JStr{"1970-01-01T00:00:00z"}))
+    && check_fail(J.SecNanos, J.parse_timestamp(J.JStr{"0000-01-01T00:00:00Z"}))
+    && check_fail(J.SecNanos, J.parse_timestamp(J.JStr{"2024-02-30T00:00:00Z"}))
+    && check_fail(J.SecNanos, J.parse_duration(J.JStr{"1.5"}))
+    && check_fail(J.SecNanos, J.parse_duration(J.JStr{"315576000001s"}))
+    && check_fail(List<&2, String>, J.parse_field_mask(J.JStr{"foo_bar"}))
+    && check_fail(List<&2, String>, J.parse_field_mask(J.JStr{"foo..bar"}))
+    && check_fail(List<&2, String>, J.parse_field_mask(J.JStr{".foo"}))
 
 def check_json_adversarial() -> Result<&2, &2, String, Unit>:
   do Result<&2, &2, String, Unit>:
@@ -711,14 +676,14 @@ def fuzz_hpack_random(n: Nat, seed: U32, acc: U32) -> U32:
 def check_hpack_adversarial() -> Result<&2, &2, String, Unit>:
   +d = Hp.Hp.dec_new(4096, 65536)
   require(
-    check_fail_hp(Hp.Hp.decode(d, [128]))
-    && check_fail_hp(Hp.Hp.decode(d, [255, 128, 128, 128, 128, 128, 1]))
-    && check_fail_hp(Hp.Hp.decode(d, [255, 129]))
-    && check_fail_hp(Hp.Hp.decode(d, [64, 5, 97, 98]))
-    && check_fail_hp(Hp.Hp.decode(d, [63, 255, 127]))
-    && check_fail_hp(Hp.Hp.decode(d, [130, 32]))
-    && check_fail_hp(Hp.Hp.decode(d, [64, 1, 97, 130, 255, 255]))
-    && check_fail_hp(Hp.Hp.decode(Hp.Hp.dec_new(4096, 40), [130, 130])),
+    check_fail(Hp.HBlock, Hp.Hp.decode(d, [128]))
+    && check_fail(Hp.HBlock, Hp.Hp.decode(d, [255, 128, 128, 128, 128, 128, 1]))
+    && check_fail(Hp.HBlock, Hp.Hp.decode(d, [255, 129]))
+    && check_fail(Hp.HBlock, Hp.Hp.decode(d, [64, 5, 97, 98]))
+    && check_fail(Hp.HBlock, Hp.Hp.decode(d, [63, 255, 127]))
+    && check_fail(Hp.HBlock, Hp.Hp.decode(d, [130, 32]))
+    && check_fail(Hp.HBlock, Hp.Hp.decode(d, [64, 1, 97, 130, 255, 255]))
+    && check_fail(Hp.HBlock, Hp.Hp.decode(Hp.Hp.dec_new(4096, 40), [130, 130])),
     "HPACK adversarial corpus failed")
 
 def hdr_list_eq(a: List<&2, Hp.Header>, b: List<&2, Hp.Header>) -> Bool:

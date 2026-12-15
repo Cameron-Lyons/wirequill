@@ -129,16 +129,13 @@ def require(ok: Bool, err: String) -> Checked(Unit):
     case False{}: Fail{err}
     case True{}: Done{Unit{}}
 
-def is_id_code(+c: U32) -> Bool:
-  (U32.is_ge(c, 97) && U32.is_le(c, 122))
-    || (U32.is_ge(c, 65) && U32.is_le(c, 90))
-    || (U32.is_ge(c, 48) && U32.is_le(c, 57))
-    || U32.is_eq(c, 95)
-
 def is_id_lead(+c: U32) -> Bool:
   (U32.is_ge(c, 97) && U32.is_le(c, 122))
     || (U32.is_ge(c, 65) && U32.is_le(c, 90))
     || U32.is_eq(c, 95)
+
+def is_id_code(+c: U32) -> Bool:
+  is_id_lead(c) || (U32.is_ge(c, 48) && U32.is_le(c, 57))
 
 def is_id_tail(s: String, ok: Bool) -> Bool:
   match s ok:

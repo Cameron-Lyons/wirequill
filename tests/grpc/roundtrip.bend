@@ -98,7 +98,7 @@ def check_code(label: String, +got: U32, +expected: U32, msg: String) -> IO(Unit
   expect_ok(U32.is_eq(got, expected),
     label ++ ": expected RPC status " ++ U32.show(expected) ++ ", got " ++ U32.show(got) ++ " (" ++ msg ++ ")")
 
-def check_status(label: String, result: Result<&2, &2, GR.GStatus, List<&2, U32>>, expected: U32) -> IO(Unit):
+def check_outcome_status(-A: Data, label: String, result: Result<&2, &2, GR.GStatus, A>, expected: U32) -> IO(Unit):
   match result:
     case Fail{GR.GStatus{code, msg}}: check_code(label, code, expected, msg)
     case Done{_}: IO.die(Unit, 1, label ++ ": expected RPC error " ++ U32.show(expected))
@@ -138,22 +138,17 @@ def raw_requests(+conn: Chan(H2.H2Msg)) -> IO(Unit):
     fragments(e, conn, events)
     extra : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn, GR.Grpc.call_headers(S.PB_demo_Echo.path.Say(), 3000),
       GR.Grpc.frames([[], []]))
-    check_status("raw_requests extra", GR.Grpc.single(GR.Grpc.answer(extra)), 3)
+    check_outcome_status(List<&2, U32>, "raw_requests extra", GR.Grpc.single(GR.Grpc.answer(extra)), 3)
     invalid : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn, GR.Grpc.call_headers(S.PB_demo_Echo.path.Collect(), 3000),
       GR.Grpc.frames([[], [128]]))
-    check_status("raw_requests invalid", GR.Grpc.single(GR.Grpc.answer(invalid)), 3)
+    check_outcome_status(List<&2, U32>, "raw_requests invalid", GR.Grpc.single(GR.Grpc.answer(invalid)), 3)
     short : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn, GR.Grpc.call_headers(S.PB_demo_Echo.path.Collect(), 3000), [0, 0])
-    check_status("raw_requests short", GR.Grpc.single(GR.Grpc.answer(short)), 13)
+    check_outcome_status(List<&2, U32>, "raw_requests short", GR.Grpc.single(GR.Grpc.answer(short)), 13)
 
 def stalled(out: GR.Write<S.PB_demo_Value>, input: IO(GR.Read<S.PB_demo_Value>)) -> IO(GR.Outcome(Unit)):
   do IO<GR.Outcome(Unit)>:
     IO.sleep(100)
     return Done{Unit{}}
-
-def deadline(r: GR.Outcome(Unit)) -> IO(Unit):
-  match r:
-    case Fail{GR.GStatus{4, _}}: IO.pure(Unit, Unit{})
-    case _: IO.die(Unit, 1, "missing deadline status")
 
 def gated_list(gate: Chan(Unit), ctx: GR.Context, value: S.PB_demo_Value, output: GR.Write<S.PB_demo_Value>) -> IO(Unit):
   match output:
@@ -194,11 +189,6 @@ def live_server_stream(+path: String) -> IO(Unit):
     r : GR.Outcome(S.PB_demo_Value) <- S.PB_demo_Echo.stream.List(~S.PB_demo_Value, conn, S.PB_demo_Value{42},
       input => IO.bind(GR.Read<S.PB_demo_Value>, GR.Outcome(S.PB_demo_Value), input, first => acknowledge(first, gate)), 3000)
     check(r)
-
-def check_outcome_status(-A: Data, label: String, result: Result<&2, &2, GR.GStatus, A>, expected: U32) -> IO(Unit):
-  match result:
-    case Fail{GR.GStatus{code, msg}}: check_code(label, code, expected, msg)
-    case Done{_}: IO.die(Unit, 1, label ++ ": expected RPC error " ++ U32.show(expected))
 
 def check_rst_table() -> IO(Unit):
   ok = U32.is_eq(GR.rst_code(0), 13)
@@ -889,10 +879,10 @@ def roundtrip(+path: String) -> IO(Unit):
     check(no_deadline)
     zero_m : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn,
       zero_timeout_headers(S.PB_demo_Echo.path.Say(), "0m"), GR.Grpc.frame([8, 42]))
-    check_status("zero_m timeout", GR.Grpc.single(GR.Grpc.answer(zero_m)), 4)
+    check_outcome_status(List<&2, U32>, "zero_m timeout", GR.Grpc.single(GR.Grpc.answer(zero_m)), 4)
     zero_s : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn,
       zero_timeout_headers(S.PB_demo_Echo.path.Say(), "0S"), GR.Grpc.frame([8, 42]))
-    check_status("zero_s timeout", GR.Grpc.single(GR.Grpc.answer(zero_s)), 4)
+    check_outcome_status(List<&2, U32>, "zero_s timeout", GR.Grpc.single(GR.Grpc.answer(zero_s)), 4)
     rejection : Result<&2, &2, GR.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{13}, 3000)
     denied(rejection)
     stream : Result<&2, &2, GR.GStatus, List<&2, S.PB_demo_Value>> <- S.PB_demo_Echo.call.List(conn, S.PB_demo_Value{42}, 3000)
@@ -900,7 +890,7 @@ def roundtrip(+path: String) -> IO(Unit):
     live_server_stream(path ++ ".stream")
     server_deadline : Result<&2, &2, String, H2.H2Resp> <- H2.H2io.call(conn,
       zero_timeout_headers(S.PB_demo_Echo.path.Say(), "50m"), GR.Grpc.frame([8, 99]))
-    check_status("server_deadline timeout", GR.Grpc.single(GR.Grpc.answer(server_deadline)), 4)
+    check_outcome_status(List<&2, U32>, "server_deadline timeout", GR.Grpc.single(GR.Grpc.answer(server_deadline)), 4)
     after_timeout : Result<&2, &2, GR.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{42}, 3000)
     check(after_timeout)
     slow_unary : Result<&2, &2, GR.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{99}, 50)
@@ -923,13 +913,13 @@ def roundtrip(+path: String) -> IO(Unit):
     check_count(over_buffer)
     raw_requests(conn)
     late : GR.Outcome(Unit) <- S.PB_demo_Echo.exchange.Chat(~Unit, conn, stalled, 25)
-    deadline(late)
+    check_outcome_status(Unit, "exchange deadline", late, 4)
     after_late : Result<&2, &2, GR.GStatus, S.PB_demo_Value> <- S.PB_demo_Echo.call.Say(conn, S.PB_demo_Value{42}, 3000)
     check(after_late)
     malformed : Result<&2, &2, GR.GStatus, List<&2, U32>> <- GR.Grpc.unary(conn, "/demo.Echo/Say", [128], 3000)
-    check_status("malformed request", malformed, 3)
+    check_outcome_status(List<&2, U32>, "malformed request", malformed, 3)
     missing : Result<&2, &2, GR.GStatus, List<&2, U32>> <- GR.Grpc.unary(conn, "/demo.Echo/Missing", [], 3000)
-    check_status("missing method", missing, 12)
+    check_outcome_status(List<&2, U32>, "missing method", missing, 12)
     IO.print("gRPC round trip passed")
     IO.exit(0)
 

@@ -1207,9 +1207,6 @@ def build_call_headers_norm(path: String, opts: NormalizedOpts) -> Result<&2, &2
     case NormalizedOpts{authority, +metadata, timeout_ms, _, _, comp}:
       build_headers_checked(path, resolve_authority(authority), metadata, timeout_ms, comp, valid_metadata(metadata))
 
-def build_call_headers(path: String, opts: CallOptions) -> Result<&2, &2, GStatus, List<&2, Hp.Header>>:
-  build_call_headers_norm(path, normalize_opts(opts))
-
 def response(-A: Data, parsed: Maybe<&2, A>) -> Result<&2, &2, GStatus, A>:
   match parsed:
     case Some{value}: Done{value}
@@ -1760,9 +1757,6 @@ def write_list_meta(~A: Data, reply: ServerReply<List<&2, A>>, out: MetaWrite<A>
   match reply:
     case ServerReply{outcome, ResponseMeta{+headers, +trailers}}:
       write_list_meta_checked(~A, valid_metadata(headers), valid_metadata(trailers), out, outcome, headers, trailers)
-
-def list_meta_handler(~A: Data, result: IO(ServerReply<List<&2, A>>), out: MetaWrite<A>) -> IO(Unit):
-  IO.bind(ServerReply<List<&2, A>>, Unit, result, r => write_list_meta(~A, r, out))
 
 def after_send(~A: Data, sent: Outcome(Unit), input: IO(Outcome(A))) -> IO(Outcome(A)):
   match sent:
