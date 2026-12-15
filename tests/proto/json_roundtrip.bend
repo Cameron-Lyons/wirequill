@@ -2,7 +2,6 @@ import Base
 import ./wkt.bend as W
 import ./types.bend as T
 import ./runtime.bend as R
-import ./json_runtime.bend as J
 
 def require(ok: Bool, why: String) -> IO(Unit):
   match ok:

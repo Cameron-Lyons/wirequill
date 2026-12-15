@@ -22,9 +22,6 @@ def list_go(~A: Data, ~get: R.Value -> Maybe<&2, A>, xs: List<&2, R.Value>, stat
     case Nil{} Some{acc}: Some{List.reverse(&2, A, acc)}
     case Con{v, t} Some{acc}: list_go(~A, ~get, t, list_prepend(A, get(v), acc))
 
-def list(~A: Data, ~get: R.Value -> Maybe<&2, A>, xs: List<&2, R.Value>) -> Maybe<&2, List<&2, A>>:
-  list_go(~A, ~get, xs, Some{Nil{}})
-
 def many(~A: Data, ~get: R.Value -> Maybe<&2, A>, number: U32, wire: U32, fs: List<&2, R.Field>) -> Maybe<&2, List<&2, A>>:
   do Maybe<&2, List<&2, A>>:
     xs : List<&2, R.Value> <- R.read_many(number, wire, fs)
@@ -38,21 +35,10 @@ def emit_optional_into(~A: Data, ~put: A -> R.Value, number: U32, v: Maybe<&2, A
     case None{}: out
     case Some{x}: Con{R.Field{number, put(x)}, out}
 
-def emit_optional(~A: Data, ~put: A -> R.Value, number: U32, v: Maybe<&2, A>) -> List<&2, R.Field>:
-  emit_optional_into(~A, ~put, number, v, Nil{})
-
 def emit_unless_into(empty: Bool, number: U32, value: R.Value, out: List<&2, R.Field>) -> List<&2, R.Field>:
   match empty:
     case True{}: out
     case False{}: Con{R.Field{number, value}, out}
-
-def zero(v: R.Value) -> Bool:
-  match v:
-    case R.Var{hi, lo}: U32.is_zero(hi) && U32.is_zero(lo)
-    case R.W32{bits}: U32.is_zero(bits)
-    case R.W64{hi, lo}: U32.is_zero(hi) && U32.is_zero(lo)
-    case R.Blob{Nil{}}: True{}
-    case _: False{}
 
 def emit_scalar_into(number: U32, value: R.Value, out: List<&2, R.Field>) -> List<&2, R.Field>:
   match value:
@@ -63,9 +49,6 @@ def emit_scalar_into(number: U32, value: R.Value, out: List<&2, R.Field>) -> Lis
     case R.Blob{Con{h, t}}: Con{R.Field{number, R.Blob{Con{h, t}}}, out}
     case other: Con{R.Field{number, other}, out}
 
-def emit_scalar(number: U32, value: R.Value) -> List<&2, R.Field>:
-  emit_scalar_into(number, value, Nil{})
-
 def unpacked_rev(~A: Data, ~put: A -> R.Value, +number: U32, xs: List<&2, A>, acc: List<&2, R.Field>) -> List<&2, R.Field>:
   match xs:
     case Nil{}: acc
@@ -74,24 +57,15 @@ def unpacked_rev(~A: Data, ~put: A -> R.Value, +number: U32, xs: List<&2, A>, ac
 def unpacked_into(~A: Data, ~put: A -> R.Value, number: U32, xs: List<&2, A>, out: List<&2, R.Field>) -> List<&2, R.Field>:
   List.reverse.go(&2, R.Field, unpacked_rev(~A, ~put, number, xs, Nil{}), out)
 
-def unpacked(~A: Data, ~put: A -> R.Value, number: U32, xs: List<&2, A>) -> List<&2, R.Field>:
-  unpacked_into(~A, ~put, number, xs, Nil{})
-
 def values_go(~A: Data, ~put: A -> R.Value, xs: List<&2, A>, acc: List<&2, R.Value>) -> List<&2, R.Value>:
   match xs:
     case Nil{}: List.reverse(&2, R.Value, acc)
     case Con{h, t}: values_go(~A, ~put, t, Con{put(h), acc})
 
-def values(~A: Data, ~put: A -> R.Value, xs: List<&2, A>) -> List<&2, R.Value>:
-  values_go(~A, ~put, xs, Nil{})
-
 def packed_into(~A: Data, ~put: A -> R.Value, number: U32, wire: U32, xs: List<&2, A>, out: List<&2, R.Field>) -> List<&2, R.Field>:
   match xs:
     case Nil{}: out
     case Con{h, t}: Con{R.Field{number, R.pack(wire, values_go(~A, ~put, t, [put(h)]))}, out}
-
-def packed(~A: Data, ~put: A -> R.Value, number: U32, wire: U32, xs: List<&2, A>) -> List<&2, R.Field>:
-  packed_into(~A, ~put, number, wire, xs, Nil{})
 
 def to_map(~A: Data, ~key: A -> String, xs: List<&2, A>, acc: Map<&2, A>) -> Map<&2, A>:
   match xs:
@@ -116,11 +90,10 @@ def checked(ok: Bool) -> Maybe<&2, Unit>:
 type Choice is Data:
   Choice{number: U32, fields: List<&2, R.Field>, discarded: List<&2, R.Field>}
 
-def select_step(hit: Bool, same: Bool, +n: U32, v: R.Value, active: U32, acc: List<&2, R.Field>, discarded: List<&2, R.Field>) -> Choice:
-  match hit same:
-    case False{} _: Choice{active, acc, discarded}
-    case True{} False{}: Choice{n, [R.Field{n, v}], List.reverse.go(&2, R.Field, acc, discarded)}
-    case True{} True{}: Choice{n, Con{R.Field{n, v}, acc}, discarded}
+def select_step(same: Bool, +n: U32, v: R.Value, acc: List<&2, R.Field>, discarded: List<&2, R.Field>) -> Choice:
+  match same:
+    case False{}: Choice{n, [R.Field{n, v}], List.reverse.go(&2, R.Field, acc, discarded)}
+    case True{}: Choice{n, Con{R.Field{n, v}, acc}, discarded}
 
 def select_known(fs: List<&2, R.Field>, state: Choice) -> Choice:
   match fs:
@@ -128,27 +101,8 @@ def select_known(fs: List<&2, R.Field>, state: Choice) -> Choice:
       Choice{n, acc, discarded} = state
       Choice{n, List.reverse(&2, R.Field, acc), discarded}
     case Con{R.Field{+n, v}, t}:
-      Choice{+i, acc, discarded} = state
-      select_known(t, select_step(True{}, U32.is_eq(n, i), n, v, i, acc, discarded))
-
-type Member is Data:
-  Member{number: U32, wire: U32}
-
-def belongs_go(xs: List<&2, Member>, +n: U32, +w: U32, hit: Bool) -> Bool:
-  match xs hit:
-    case _ True{}: True{}
-    case Nil{} False{}: False{}
-    case Con{Member{i, mw}, t} False{}: belongs_go(t, n, w, U32.is_eq(i, n) && U32.is_eq(mw, w))
-
-def belongs(xs: List<&2, Member>, n: U32, v: R.Value) -> Bool:
-  belongs_go(xs, n, R.wire_kind(v), False{})
-
-def select(fs: List<&2, R.Field>, +members: List<&2, Member>, state: Choice) -> Choice:
-  match fs:
-    case Nil{}: select_known(Nil{}, state)
-    case Con{R.Field{+n, +v}, t}:
-      Choice{+i, acc, discarded} = state
-      select(t, members, select_step(belongs(members, n, v), U32.is_eq(n, i), n, v, i, acc, discarded))
+      Choice{i, acc, discarded} = state
+      select_known(t, select_step(U32.is_eq(n, i), n, v, acc, discarded))
 
 def repeated_wire(normal: U32, +wire: U32) -> Bool:
   U32.is_eq(wire, normal) || U32.is_eq(wire, 2)
